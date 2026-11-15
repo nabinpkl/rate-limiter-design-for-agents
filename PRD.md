@@ -61,7 +61,7 @@ about the rest leaves an agent guessing whether its situation is covered.
 | `quota-ledger` | Rate limit against quota. A durable ledger, hard and soft quotas, retries charged once. |
 | `llm-token-budget` | Cost known only after the response. Token rate and token quota, the overshoot bound, streams. |
 
-Each step delivers six pieces: the step file with numbered must-haves, test
+Each step delivers six pieces: the step file with named must-haves, test
 vectors for any new algorithm, reference code, a measured run, a scene on the
 site, and a trap fixture for the audit.
 

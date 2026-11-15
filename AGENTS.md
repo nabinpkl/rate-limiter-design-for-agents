@@ -30,7 +30,7 @@ the same change as the code they run.
   `coverage-map.md` (When, Changes, Reuse) in the same change. It is not
   built thinly and not left unrecorded.
 - Promoting a listed entry to a step: write the step file, give every
-  must-have an ID (`<slug>-M1`), move the entry to the map's built table, and add
+  must-have its own slug (`<step-slug>/<must-have-slug>`), move the entry to the map's built table, and add
   the routing to `questions.md`.
 
 ## Writing
@@ -38,8 +38,9 @@ the same change as the code they run.
 - Files in `skills/` are read by agents in other projects that have none of
   this repository's context. Every reference resolves from the skill folder:
   no "as discussed", no links to chat, no paths outside the folder.
-- No bare short IDs. A step, situation or check is referred to by its unique
-  slug (`quota-ledger`), never by a code such as "P4". Order is shown by
+- No codes or numbers as names. A step, situation, must-have or check is
+  referred to by a slug that says what it is (`quota-ledger`,
+  `rejections-not-cached`), never by a code such as "P4" or "common-1". Order is shown by
   table or list order.
 - No em dashes. Use colons, commas or parentheses.
 - Headings are noun phrases.

@@ -6,7 +6,7 @@ that a situation the kit does not cover is recognized instead of guessed at.
 
 Each entry has one of three statuses:
 
-- **Built.** A path step with a scenario file, numbered must-haves, running
+- **Built.** A path step with a step file, named must-haves, running
   reference code, a measured result and a visual scene.
 - **Listed.** Not built. The entry says when the situation applies, what it
   changes in the design, and which built parts still apply to it. A blueprint

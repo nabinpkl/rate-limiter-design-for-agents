@@ -41,7 +41,7 @@ reference/
 ## 2. The path
 
 v0 builds five steps. A step is finished only when all six of its pieces
-exist: the step file with numbered must-haves, vectors for any new algorithm,
+exist: the step file with named must-haves, vectors for any new algorithm,
 the reference code, a measured run, a scene on the site, and a trap fixture
 that the audit must catch.
 
@@ -59,8 +59,9 @@ Everything else is listed, not built, in the coverage map.
 
 Each step file has these sections, in this order: situation, signals (intake
 answers and code patterns that select the step), blueprint, must-haves
-(numbered `identity-limit-one-server-M1`, each one checkable in code or config), traps (each with the
-symptom it produces), measured result, scene link, and the listed entries from
+(each one checkable in code or config, and each with its own slug, for
+example `identity-limit-one-server/key-from-verified-identity`), traps (each
+with the symptom it produces), measured result, scene link, and the listed entries from
 the coverage map that most often come next.
 
 The designs below fix the direction. The step files have the full text.
@@ -207,28 +208,28 @@ Postgres.
 
 ## 4. Common checks
 
-`common-checks.md` has the checks that apply to every step, numbered `common-1`
-onward:
+`common-checks.md` has the checks that apply to every step. Each check is
+referred to by its slug:
 
-1. **Log-only rollout.** A new limit first runs in a mode that records what it
-   would reject and rejects nothing. Enforcement starts after the would-reject
-   rate has been reviewed.
-2. **Chosen numbers.** Each limit has a recorded reason. `choosing-the-numbers.md`
-   gives the method: the server-side ceiling from measured capacity, the
-   per-caller rate from the observed distribution of real callers (well above
-   the 99th percentile of legitimate use), and burst capacity from the largest
-   legitimate burst (a page load, a batch job start).
-3. **Response.** 429 with `Retry-After`, a machine-readable error type that
-   separates a rate limit from a quota, and the request ID. The `RateLimit`
-   and `RateLimit-Policy` headers follow the IETF draft current at build time.
-4. **No caching of rejections.** A 429 has `Cache-Control: no-store`, or a CDN
-   may serve the rejection to other callers.
-5. **Exemptions.** Health checks and internal callers are exempt or have
-   their own limits.
-6. **Metrics and logs.** Decisions are counted by route, plan and outcome.
-   Each rejection is logged with key, limit, route and request ID.
-7. **Limits in config.** No limit is a literal in route code.
-8. **Tests without sleeping.** Time is passed in to the algorithm.
+- **`log-only-rollout`.** A new limit first runs in a mode that records what it
+  would reject and rejects nothing. Enforcement starts after the would-reject
+  rate has been reviewed.
+- **`recorded-reason-for-each-limit`.** Each limit has a recorded reason. `choosing-the-numbers.md`
+  gives the method: the server-side ceiling from measured capacity, the
+  per-caller rate from the observed distribution of real callers (well above
+  the 99th percentile of legitimate use), and burst capacity from the largest
+  legitimate burst (a page load, a batch job start).
+- **`rejection-response`.** 429 with `Retry-After`, a machine-readable error type that
+  separates a rate limit from a quota, and the request ID. The `RateLimit`
+  and `RateLimit-Policy` headers follow the IETF draft current at build time.
+- **`rejections-not-cached`.** A 429 has `Cache-Control: no-store`, or a CDN
+  may serve the rejection to other callers.
+- **`health-and-internal-exempt`.** Health checks and internal callers are exempt or have
+  their own limits.
+- **`decisions-counted-and-logged`.** Decisions are counted by route, plan and outcome.
+  Each rejection is logged with key, limit, route and request ID.
+- **`limits-in-config`.** No limit is a literal in route code.
+- **`time-passed-in`.** Time is passed in to the algorithm.
 
 ## 5. Skill
 
