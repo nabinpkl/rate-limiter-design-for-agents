@@ -102,7 +102,10 @@ links to nothing in this repository.
 - **IPv6.** An end site gets at least one /64 and usually more (a /56 is the
   common home allocation), so one subscriber can rotate across 256 or more
   /64 prefixes. IPv6 clients are keyed by /64, and a second, looser limit
-  counts them by /56.
+  counts them by /56. Before any prefix is applied, an IPv4-mapped IPv6
+  address (`::ffff:192.0.2.1`) is converted to its IPv4 form and keyed as
+  IPv4. Without the conversion, every IPv4 client on a dual-stack server falls
+  into one IPv6 bucket (express-rate-limit advisory GHSA-46wh-pxpv-q5gq).
 - **Algorithm.** Whatever the edge provides, and edges differ: nginx
   `limit_req` is a leaky bucket, AWS API Gateway a token bucket, Cloudflare a
   sliding window approximation. Where an edge offers only windows, the
@@ -125,7 +128,8 @@ Must-haves:
 | `client-ip-from-trusted-hop` | The client IP is the edge's own header or the forwarded-header entry counted from the right by the number of trusted proxies, with ports and brackets parsed off; the leftmost entry is never used |
 | `origin-accepts-edge-only` | The origin rejects traffic that did not come through the edge (edge IP ranges, an authenticated origin pull, or a private network) |
 | `shared-ip-headroom` | The IP limit is sized for a shared address, and requests with a verified identity are not counted against it |
-| `ipv6-grouped-by-64` | IPv6 clients are keyed by their /64 prefix |
+| `ipv4-mapped-normalized` | An IPv4-mapped IPv6 address is converted to IPv4 before any prefix is applied |
+| `ipv6-grouped-by-64` | Native IPv6 clients are keyed by their /64 prefix |
 | `ipv6-coarse-prefix-limit` | A second, looser limit counts IPv6 clients by /56, so rotating across /64 prefixes still meets a limit |
 
 ### 3.2 `identity-limit-one-server`
@@ -141,7 +145,10 @@ Must-haves:
   admits four times the limit. An in-process bucket used from threads (sync
   route handlers run in a thread pool) loses updates without a lock.
 - **Algorithm.** Token bucket: capacity for bursts, a refill rate, and a cost
-  per request so that heavy routes cost more.
+  per request so that heavy routes cost more. The cost has to reach the
+  limiter: middleware and annotations often charge 1 whatever the route. A
+  cost larger than the capacity is rejected with a clear error, never
+  admitted on credit (credit is used on purpose only in `llm-token-budget`).
 - **Store.** A Redis on the same server is enough at this step. Its script is
   the one `distributed-limit` hardens.
 - **Limits.** From the plan, read from config or the database, never literals
@@ -158,15 +165,28 @@ Must-haves:
 | `cached-key-lookup` | Key to plan lookups go through a short-lived cache, not the database on every request |
 | `failed-lookup-limit` | Failed key verifications are limited per IP |
 | `atomic-shared-count` | Read, decision and write are one atomic step shared by every worker and thread |
-| `cost-per-route` | Each route has a cost, and heavy routes cost more than 1 |
+| `cost-per-route` | Each route's cost reaches the limiter, heavy routes cost more than 1, and a cost above the capacity is rejected with a clear error |
 | `limit-from-plan` | The limit applied is chosen by the caller's plan |
 
 ### 3.3 `distributed-limit`
 
-- **Clock.** The script reads Redis `TIME`. Instance clocks drift. Elapsed
-  time has a floor of zero, because the clock can step back after a failover
-  and would otherwise remove tokens.
-- **Timeout.** The Redis call has a short client timeout (default 50 ms). A
+- **Clock.** The script reads Redis `TIME`. Instance clocks drift, and
+  libraries that pass the caller's clock into a shared store (most of them)
+  miss this by default. Elapsed time has a floor of zero, because the
+  clock can step back after a failover and would otherwise remove tokens.
+  The floor alone is not enough: the stored refill time is the later of the
+  stored value and now, so it never moves back. A limiter that floors elapsed
+  time and then stores the earlier time credits the same interval twice once
+  the clock catches up (an open bug in Go's `x/time/rate`, also present in
+  Traefik's and Spring Cloud Gateway's Redis scripts).
+- **Integer range.** Redis runs Lua 5.1, whose only number is a double, so
+  integer arithmetic is exact only below 2^53. Elapsed time is clamped to the
+  time a bucket takes to refill from empty, which also covers a missing or
+  zero stored time. A limit whose capacity in thousandths times its period in
+  milliseconds reaches 2^53 (for example 100,000,000 tokens per day) is
+  rejected when it is configured.
+- **Timeout.** The Redis call has a short client timeout (default 50 ms),
+  set explicitly, because library defaults are in seconds or absent. A
   slow store counts as a store outage; without a timeout it slows every
   request and triggers nothing.
 - **Store outage.** One of three behaviors is chosen per route, and each
@@ -190,7 +210,9 @@ Must-haves:
   writes replicates its effects. A `NOSCRIPT` error reloads the script and
   retries once before it counts as an outage. Every key the script touches is
   passed in `KEYS`.
-- **Expiry.** Every key expires after its full refill time plus a margin.
+- **Expiry.** Every key expires after its full refill time plus a margin,
+  computed with a ceiling and never zero. An expiry shorter than the refill
+  time is a bypass: the key disappears and the bucket returns full.
 - **State loss.** A failover loses recent writes and partly refills buckets.
   This is accepted for rate limits and is the reason quotas do not live here.
   The limiter never reads from a replica.
@@ -200,6 +222,10 @@ Must-haves:
   first, and a later rejection refunds the earlier ones.
 - **Several APIs.** A limit that spans services uses a shared key prefix; a
   limit private to one service includes the service name in the key.
+- **Key names.** Every key carries the name of its limit (the route or
+  policy) as well as the caller. Two limits that share a key count each
+  other's requests, a bug fixed in Traefik and reported against Spring Cloud
+  Gateway and Rails.
 - **Metrics.** Labels are route, plan and outcome. The caller's key goes in
   logs, never in a metric label, because one label value per caller exhausts
   the metrics system.
@@ -209,14 +235,16 @@ Must-haves:
 | Slug | Met when |
 |---|---|
 | `store-clock` | The script reads the store's clock (Redis `TIME`), not the instance's |
-| `elapsed-floor-zero` | A clock that steps back adds no tokens and removes none |
-| `store-timeout` | The store call has a client timeout, and a timeout is handled as a store outage |
+| `elapsed-floor-zero` | A clock that steps back adds no tokens and removes none, on that call or any later one: the stored refill time never moves back |
+| `store-timeout` | The store call has an explicit client timeout in tens of milliseconds, and a timeout is handled as a store outage |
 | `outage-behavior-per-route` | Each route is assigned one of open, closed or local fallback, used on a store timeout, a store error or an exception in the limiter code; the local fallback is sized as the limit divided by the expected instance count |
 | `outage-counted` | Every request decided under an outage behavior is counted in a metric |
 | `no-evicting-store` | The limiter's Redis runs `maxmemory-policy noeviction`, is not shared with a cache, and handles an out-of-memory write error as a store outage |
-| `keys-expire` | Every limiter key expires after its full refill time plus a margin |
+| `keys-expire` | Every limiter key expires after its full refill time plus a margin, computed with a ceiling and never zero |
 | `all-or-nothing-limits` | Limits in one store are checked and consumed in one call; limits in different stores are checked cheapest first and earlier ones are refunded on a later rejection |
 | `service-scoped-keys` | A limit private to one service has the service name in its key; a shared limit uses a shared prefix |
+| `limit-scoped-keys` | Every key carries the name of its limit (route or policy) as well as the caller |
+| `lua-safe-integer-range` | Elapsed time is clamped to the full refill time before it is multiplied, and a limit whose capacity in thousandths times its period in milliseconds reaches 2^53 is rejected at configuration time |
 | `caller-not-a-metric-label` | No metric has the caller's key as a label value |
 
 ### 3.4 `quota-ledger`
@@ -246,7 +274,8 @@ Postgres.
   job that would correct it is listed, not built
   (`quota-periods-and-credits`).
 - **Period.** Calendar month in UTC. A charge belongs to the period in which
-  it is made. An upgrade applies at once because the quota is read at charge
+  it is made. Gateway "month" windows are usually 30-day spans aligned to
+  the epoch or the first request, so they are never the billing period. An upgrade applies at once because the quota is read at charge
   time; a downgrade applies from the next period.
 - **Hard and soft quotas** change the design as follows:
 
@@ -332,7 +361,11 @@ referred to by its slug:
 
 - **`log-only-rollout`.** A new limit first runs in a mode that records what it
   would reject and rejects nothing. Enforcement starts after the would-reject
-  rate has been reviewed.
+  rate has been reviewed. A log-only limit is evaluated beside the enforced
+  limits and never stops them from running: in Envoy and nginx a log-only
+  match has short-circuited or changed enforcement. The rollout test sends
+  traffic that a log-only and an enforced limit both match, and checks that
+  the enforced one still rejects.
 - **`recorded-reason-for-each-limit`.** Each limit has a recorded reason. `choosing-the-numbers.md`
   gives the method: the server-side ceiling from measured capacity, the
   per-caller rate from the observed distribution of real callers (well above
@@ -346,8 +379,11 @@ referred to by its slug:
   inviting a retry. The `RateLimit` and `RateLimit-Policy` headers follow the
   IETF draft current at build time, and the kit records which revision. The
   partition key in the RateLimit headers never contains a raw API key or user ID.
-  Edge and gateway defaults are checked, not assumed (nginx `limit_req`
-  answers 503 unless configured).
+  Edge and gateway defaults are checked, not assumed: nginx `limit_req` and
+  ASP.NET Core answer 503 and an HAProxy deny answers 403 unless configured,
+  and several libraries send no `Retry-After` and no current-draft headers
+  by default. The partition key is an opaque value per policy, never a hash
+  of the caller's key, because a hash of a small key space can be reversed.
 - **`rejections-not-cached`.** Two parts. A 429 or shedding 503 has
   `Cache-Control: no-store`. CDN and proxy cache rules do not cache 4xx and
   503 responses on limited routes: a status code TTL, a "cache everything"
@@ -359,7 +395,21 @@ referred to by its slug:
   deploy. An invalid configuration falls back to the last valid one.
 - **`rejected-requests-counted-policy`.** Each limit states whether rejected
   and failed requests consume from it, and the published documentation says
-  the same.
+  the same. Libraries decide this silently and differently: a token bucket
+  does not deduct on rejection, while a window counter that increments first
+  counts every rejected request.
+- **`empty-key-decided`.** The design states what a request with no key gets
+  (no client IP, no identity): it is rejected, or counted under one explicit
+  shared key with its own limit. It never skips the limit silently, which is
+  nginx's and Spring Cloud Gateway's behavior for an empty key unless
+  configured.
+- **`inbound-limit-rejects-not-waits`.** On inbound traffic the limiter
+  rejects at once with `Retry-After`, and the client waits. Waiting in the
+  server holds a worker per waiting request and turns a flood into a queue.
+  Several JVM, .NET and Node limiters default to waiting or have a queue
+  setting, so the audit checks it. Waiting belongs to outbound shaping
+  (coverage map: `outbound-third-party`), where the queue has a bound and a
+  deadline.
 - **`health-and-internal-exempt`.** Health checks and internal callers are exempt or have
   their own limits.
 - **`decisions-counted-and-logged`.** Decisions are counted by route, plan and outcome.
@@ -378,7 +428,11 @@ referred to by its slug:
   applies that step's must-haves. For each matched listed entry, the blueprint
   says that the kit does not cover the situation, quotes the entry, and
   applies the built parts the entry names under Reuse.
-- **Audit mode.** The skill infers the steps from the code and reports every
+- **Audit mode.** The skill reads the actual defaults of whatever library or
+  proxy the target uses (where state lives, store failure behavior, timeout,
+  proxy trust for the client IP, status code, headers, waiting or
+  rejecting), because a configured limiter often misses must-haves through
+  its defaults alone. The skill infers the steps from the code and reports every
   must-have and common check with one of four verdicts: met, missed, not
   applicable, or cannot verify from the code. The fourth verdict covers
   anything configured outside the repository, such as CDN rules, and comes
@@ -408,7 +462,9 @@ Lua and TypeScript; token bucket with debt in Python, Lua and TypeScript;
 concurrency limit in Python, Lua and TypeScript; fixed window and sliding window counter in TypeScript only, for the `ip-limit-at-the-edge` scenes.
 
 All implementations use integer arithmetic so that Python, Lua and TypeScript
-agree exactly: time in whole milliseconds, tokens in thousandths of a token,
+agree exactly, within the range in `distributed-limit/lua-safe-integer-range`
+(every intermediate value below 2^53, because Lua and TypeScript numbers are
+doubles): time in whole milliseconds, tokens in thousandths of a token,
 and the refill given as tokens per period in milliseconds. Tokens added are
 `floor(elapsed_ms * refill_tokens * 1000 / period_ms)` and retry-after is the
 ceiling of the inverse.
@@ -429,7 +485,9 @@ sleeping:
         { "t_ms": 400, "op": "take", "cost": 1,
           "expect": { "allowed": false, "remaining_milli": 400, "retry_after_ms": 600 } },
         { "t_ms": 200, "op": "take", "cost": 1,
-          "expect": { "allowed": false, "remaining_milli": 400, "retry_after_ms": 600 } }
+          "expect": { "allowed": false, "remaining_milli": 400, "retry_after_ms": 600 } },
+        { "t_ms": 1000, "op": "take", "cost": 1,
+          "expect": { "allowed": true, "remaining_milli": 0, "retry_after_ms": 0 } }
       ]
     }
   ]
@@ -437,7 +495,12 @@ sleeping:
 ```
 
 The third operation has an earlier time than the second: it is the case for a
-clock that steps back, where elapsed time counts as zero. The `op` field also
+clock that steps back, where elapsed time counts as zero. The fourth
+operation detects a double credit: with the stored refill time kept at 400 ms,
+600 ms of refill gives exactly one token, while an implementation that moved
+the stored time back to 200 ms would report 200 thousandths left over. The
+token bucket vector sets also have a case near the 2^53 bound, which a
+configuration check must reject. The `op` field also
 allows `settle` for the debt variant. The concurrency limit has its own
 operations, each with a lease ID: `acquire` (expects allowed or rejected and
 the slots in use), `renew` and `release`. Its cases include a lease that
@@ -519,7 +582,7 @@ reads Redis `TIME` ([ADR 0002](docs/adr/0002-shared-test-vectors.md)).
 | Store outage | Three behaviors, chosen per route | Open or closed, set globally | Most routes need neither extreme. |
 | Quota charge | Charge first, refund on failure, idempotency key | Reserve, then commit | No reservation table or cleanup job; the cost is one known failure case. |
 | Unknown cost | Charge after, balance may go negative | Reserve an estimate | Reserving `max_tokens` blocks callers who would have fit. |
-| Concurrency limit | Built inside `llm-token-budget` as leases | Listed only | The overshoot bound depends on it. Leases cover a crashed instance and a long stream. |
+| Concurrency limit | Built inside `llm-token-budget` as leases | Listed only, or a library | The overshoot bound depends on it. Leases cover a crashed instance and a long stream. No widely used library provides a shared per-caller limit with leases. |
 | Local edge | nginx in Compose | No runnable edge | the `ip-limit-at-the-edge` step's claim about app CPU has to be measured. |
 
 ## 10. Situations not built

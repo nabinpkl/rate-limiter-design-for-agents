@@ -69,7 +69,10 @@ candidates to build.
   that expire and are renewed while a long job runs. Cost is weighted per
   route. Moving the work to a queue is often the better design.
 - **Reuse:** `identity-limit-one-server` weighted cost, `distributed-limit` store rules, the
-  `llm-token-budget` concurrency limit (leased slots per caller).
+  `llm-token-budget` concurrency limit (leased slots per caller). In-process
+  concurrency limiters (for example .NET's `ConcurrencyLimiter`) count per
+  instance only.
+- **Sources:** [.NET ConcurrencyLimiter.cs at v10.0.15, 2026-10-20](https://github.com/dotnet/runtime/blob/v10.0.15/src/libraries/System.Threading.RateLimiting/src/System/Threading/RateLimiting/ConcurrencyLimiter.cs#L229-L290).
 
 ### `outbound-third-party`
 - **When:** our code calls a provider that enforces its own limit.
@@ -85,11 +88,13 @@ candidates to build.
   cached "over the limit" verdict is keyed by the provider's own scope (the
   credential or installation) and expires at that limit's reset
   (`local-block-cache-expires`); a verdict cached past its reset or under a
-  wider key blocks callers who are not limited. Assume the provider counts
+  wider key blocks callers who are not limited. Waiting is right here and
+  only here: the queue has a bound and each call a deadline (the inbound side
+  rejects instead; see the common check `inbound-limit-rejects-not-waits`). Assume the provider counts
   rejected and failed calls against the limit unless its docs say otherwise,
   and model its own token counting rule, which may differ from the bill.
 - **Reuse:** `distributed-limit` store rules.
-- **Sources:** [GitHub availability report, April 2026, published 2026-05-14](https://github.blog/news-insights/company-news/github-availability-report-april-2026); [AWS Builders' Library, timeouts, retries and backoff with jitter, 2019-12-05](https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter); [Anthropic docs, rate limits, no date verifiable](https://platform.claude.com/docs/en/api/rate-limits); [OpenAI docs, rate limits, no date verifiable](https://developers.openai.com/api/docs/guides/rate-limits); [Discord docs, rate limits, no date verifiable](https://docs.discord.com/developers/topics/rate-limits).
+- **Sources:** [GitHub availability report, April 2026, published 2026-05-14](https://github.blog/news-insights/company-news/github-availability-report-april-2026); [AWS Builders' Library, timeouts, retries and backoff with jitter, 2019-12-05](https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter); [Anthropic docs, rate limits, no date verifiable](https://platform.claude.com/docs/en/api/rate-limits); [OpenAI docs, rate limits, no date verifiable](https://developers.openai.com/api/docs/guides/rate-limits); [Discord docs, rate limits, no date verifiable](https://docs.discord.com/developers/topics/rate-limits); [@upstash/ratelimit cache.ts at v2.2.1, 2026-11-12](https://github.com/upstash/ratelimit-js/blob/v2.2.1/src/cache.ts#L1-L55); [envoyproxy/ratelimit base_limiter.go at 3dfe2f9, 2026-11-13](https://github.com/envoyproxy/ratelimit/blob/3dfe2f9ad8ec4c8d4b037f2a955d3a50609c3b7e/src/limiter/base_limiter.go#L94-L100).
 
 ### `org-and-user-hierarchy`
 - **When:** an organization has many users or keys and both levels have
@@ -119,9 +124,11 @@ candidates to build.
   not per-caller counts. Requests are shed by priority and get 503, not 429.
   It is a separate component from caller limits. An emergency throttle is
   raised again in steps, each held until latency and error rate are stable;
-  lifting it at once brings back the load that caused it.
+  lifting it at once brings back the load that caused it. A rate limiter that
+  makes inbound requests wait instead of rejecting them is load added, not
+  shed: check the queue or timeout setting of JVM, .NET and Node limiters.
 - **Reuse:** the common checks on response format and metrics.
-- **Sources:** [Google SRE book, Handling Overload, 2017](https://sre.google/sre-book/handling-overload/); [Google SRE book, Addressing Cascading Failures, 2017](https://sre.google/sre-book/addressing-cascading-failures/); [Slack Engineering, incident of 2022-02-22, published 2022-04-26](https://slack.engineering/slacks-incident-on-2-22-22/).
+- **Sources:** [Google SRE book, Handling Overload, 2017](https://sre.google/sre-book/handling-overload/); [Google SRE book, Addressing Cascading Failures, 2017](https://sre.google/sre-book/addressing-cascading-failures/); [Slack Engineering, incident of 2022-02-22, published 2022-04-26](https://slack.engineering/slacks-incident-on-2-22-22/); [Resilience4j RateLimiterConfig.java at v2.4.0, 2026-03-14](https://github.com/resilience4j/resilience4j/blob/v2.4.0/resilience4j-ratelimiter/src/main/java/io/github/resilience4j/ratelimiter/RateLimiterConfig.java#L152-L156); [Guava RateLimiter.java at v33.8.0, 2026-11-02](https://github.com/google/guava/blob/v33.8.0/guava/src/com/google/common/util/concurrent/RateLimiter.java#L411-L428).
 
 ### `websockets-and-streams`
 - **When:** connections stay open (WebSocket, server-sent events).
@@ -224,18 +231,21 @@ candidates to build.
   store client is created outside the request handler so warm instances
   reuse it.
 - **Reuse:** all of `distributed-limit` except the local fallback; `quota-ledger` and `llm-token-budget` unchanged.
-- **Sources:** [AWS docs, Lambda concurrency, no date verifiable](https://docs.aws.amazon.com/lambda/latest/dg/lambda-concurrency.html); [AWS docs, ElastiCache troubleshooting, no date verifiable](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/wwe-troubleshooting.html); [Upstash docs, ratelimit features, no date verifiable](https://upstash.com/docs/redis/sdks/ratelimit-ts/features).
+- **Sources:** [AWS docs, Lambda concurrency, no date verifiable](https://docs.aws.amazon.com/lambda/latest/dg/lambda-concurrency.html); [AWS docs, ElastiCache troubleshooting, no date verifiable](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/wwe-troubleshooting.html); [Upstash docs, ratelimit features, no date verifiable](https://upstash.com/docs/redis/sdks/ratelimit-ts/features); [@upstash/ratelimit ratelimit.ts at v2.2.1, 2026-11-12](https://github.com/upstash/ratelimit-js/blob/v2.2.1/src/ratelimit.ts#L129).
 
 ### `kubernetes`
 - **When:** the API runs as pods behind a gateway.
 - **Changes:** nothing in the algorithms. Autoscaling changes the pod count,
   so any limit kept per pod grows with it (the `identity-limit-one-server` trap at a larger size).
+  Most libraries and proxies keep counts in process memory by default, so an
+  audit checks where the state lives, not only that a limiter is
+  configured.
   Autoscaling does not replace a limiter: it adds capacity for an abusive
   caller instead of blocking it. A Gateway API implementation can carry `ip-limit-at-the-edge`
   and per-route caps; ingress-nginx was retired in March 2026. Health probes
   are exempt.
 - **Reuse:** `ip-limit-at-the-edge`, `identity-limit-one-server` and `distributed-limit` unchanged.
-- **Sources:** [Kubernetes docs, Horizontal Pod Autoscaling, no date verifiable](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/); [Kubernetes blog, ingress-nginx retirement, 2025-11-11](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/).
+- **Sources:** [Kubernetes docs, Horizontal Pod Autoscaling, no date verifiable](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/); [Kubernetes blog, ingress-nginx retirement, 2025-11-11](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/); [express-rate-limit stores.mdx at v8.7.4, 2026-11-09](https://github.com/express-rate-limit/express-rate-limit/blob/v8.7.4/docs/reference/stores.mdx#L6-L24); [Envoy local_rate_limit.proto at v1.40.2, 2026-10-27](https://github.com/envoyproxy/envoy/blob/v1.40.2/api/envoy/extensions/filters/http/local_ratelimit/v3/local_rate_limit.proto#L105-L130).
 
 ### `shared-rate-limit-service`
 - **When:** many services need one policy.
@@ -250,15 +260,20 @@ candidates to build.
   request, which is not acceptable. Either each region gets a share of the
   limit, or regions count locally and sync asynchronously with a stated
   overshoot. The quota ledger has one home region, or allowances are split
-  per region.
+  per region. A design that counts locally and syncs later states its
+  overshoot as a number (instances times the share not yet synced). A sync
+  that overwrites counts instead of adding them is not a shared limit at
+  all. HAProxy peer replication suits failover of one active node, not
+  several active nodes counting together.
 - **Reuse:** `distributed-limit` within each region.
-- **Sources:** [Envoy docs, global rate limiting, no date verifiable](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/other_features/global_rate_limiting); [Cloudflare docs, request rate calculation, 2026-04-16](https://developers.cloudflare.com/waf/rate-limiting-rules/request-rate/); [Upstash docs, ratelimit features, no date verifiable](https://upstash.com/docs/redis/sdks/ratelimit-ts/features).
+- **Sources:** [Envoy docs, global rate limiting, no date verifiable](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/other_features/global_rate_limiting); [Cloudflare docs, request rate calculation, 2026-04-16](https://developers.cloudflare.com/waf/rate-limiting-rules/request-rate/); [Upstash docs, ratelimit features, no date verifiable](https://upstash.com/docs/redis/sdks/ratelimit-ts/features); [HAProxy configuration.txt at v3.5-dev12, 2026-11-12](https://github.com/haproxy/haproxy/blob/v3.5-dev12/doc/configuration.txt#L33420-L33435); [Kong rate-limiting policies at 3.9.4, 2026-10-12](https://github.com/Kong/kong/blob/3.9.4/kong/plugins/rate-limiting/policies/init.lua#L177-L205); [@upstash/ratelimit multi.ts at v2.2.1, 2026-11-12](https://github.com/upstash/ratelimit-js/blob/v2.2.1/src/multi.ts#L230-L328).
 
 ### `redis-cluster`
 - **When:** one Redis is no longer enough.
 - **Changes:** keys are sharded. A script that touches several keys needs
   them in one slot (a hash tag), and a hash tag on the tenant puts all of a
-  large tenant's keys on one shard. A failover can lose acknowledged writes,
+  large tenant's keys on one shard. Every key a script touches is passed in
+  `KEYS`. A failover can lose acknowledged writes,
   which a rate limit accepts and a quota does not.
 - **Reuse:** `distributed-limit`.
 - **Sources:** [Redis docs, cluster specification, no date verifiable](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
@@ -286,9 +301,13 @@ How the number of callers changes the design:
   verified, so an attacker cannot create keys. The sliding window log is
   ruled out. An edge limiter forgets keys too when its memory is full (nginx
   evicts the least recently used state from a full zone), so edge zones are
-  sized for the active key count.
+  sized for the active key count. Every in-process or edge map of keys has a
+  bound, and the design says what happens at it: evicting a key resets that
+  caller, and refusing a new key either rejects or admits it. A limit whose
+  key the caller controls (an IP, an unverified header) is sized for an
+  attacker who sends a new key with every request.
 - **Reuse:** `distributed-limit`.
-- **Sources:** [Redis docs, key eviction, no date verifiable](https://redis.io/docs/latest/develop/reference/eviction/); [nginx docs, ngx_http_limit_req_module, no date verifiable](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html).
+- **Sources:** [Redis docs, key eviction, no date verifiable](https://redis.io/docs/latest/develop/reference/eviction/); [nginx docs, ngx_http_limit_req_module, no date verifiable](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html); [Envoy local_rate_limit.proto at v1.40.2, 2026-10-27](https://github.com/envoyproxy/envoy/blob/v1.40.2/api/envoy/extensions/filters/http/local_ratelimit/v3/local_rate_limit.proto#L184-L192); [Traefik ttlmap.go at v3.7.19, 2026-11-13](https://github.com/traefik/traefik/blob/v3.7.19/pkg/middlewares/ratelimiter/ttlmap/ttlmap.go#L98-L99).
 
 ### `high-request-rate`
 - **When:** limiter calls approach what one Redis can serve.
@@ -318,12 +337,13 @@ How the number of callers changes the design:
 ### `synchronized-retries`
 - **When:** many clients are rejected together and retry together.
 - **Changes:** add jitter to `Retry-After`, prefer a token bucket to a fixed
-  window (a window reset releases everyone at once), and have clients back
+  window (a window reset releases everyone at once; windows aligned to the
+  epoch reset every caller at the same instant), and have clients back
   off. Restarts and reconnects after an outage are jittered too: several
   public outages were prolonged by clients and tasks retrying in step once
   the first fault was fixed.
 - **Reuse:** the common check on response format.
-- **Sources:** [Google Cloud incident report, 2025-06-13](https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW); [AWS service event summary, 2021-12-10](https://aws.amazon.com/message/12721/); [AWS Architecture Blog, exponential backoff and jitter, 2015-03-04](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/); [Google SRE book, Addressing Cascading Failures, 2017](https://sre.google/sre-book/addressing-cascading-failures/).
+- **Sources:** [Google Cloud incident report, 2025-06-13](https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW); [AWS service event summary, 2021-12-10](https://aws.amazon.com/message/12721/); [AWS Architecture Blog, exponential backoff and jitter, 2015-03-04](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/); [Google SRE book, Addressing Cascading Failures, 2017](https://sre.google/sre-book/addressing-cascading-failures/); [envoyproxy/ratelimit cache_key.go at 3dfe2f9, 2026-11-13](https://github.com/envoyproxy/ratelimit/blob/3dfe2f9ad8ec4c8d4b037f2a955d3a50609c3b7e/src/limiter/cache_key.go#L94-L102).
 
 ## 6. Listed: operations
 
@@ -373,8 +393,11 @@ How the number of callers changes the design:
 ### `tests-in-the-target-app`
 - **When:** the target app's test suite runs against the limiter.
 - **Changes:** pass time in, never sleep. Tests that are not about limits run
-  with limits raised.
+  with limits raised. The Lua script is tested against the Redis the target
+  deploys (version and flavor, such as Valkey or a hosted Redis), because
+  scripts that pass on one flavor have failed on another.
 - **Reuse:** the vector format.
+- **Sources:** [upstash/ratelimit-js issue #162, 2026-09-29](https://github.com/upstash/ratelimit-js/issues/162); [limits redis.py at 5.8.0, 2026-02-05](https://github.com/alisaifee/limits/blob/5.8.0/limits/storage/redis.py#L146-L168).
 
 ### `client-retry-behavior`
 - **When:** we also write the client or SDK.

@@ -1276,6 +1276,10 @@ provide.
 
 ## Contradictions with the SPEC
 
+Status, 2026-11-15: both were applied to SPEC.md, along with the five
+proposed slugs. The text below records the findings as they were before the
+fix.
+
 1. **Flooring elapsed time is not enough after a clock steps back.** SPEC
    section 3.3, `distributed-limit`, Clock bullet: "Elapsed time has a floor
    of zero, because the clock can step back after a failover and would
