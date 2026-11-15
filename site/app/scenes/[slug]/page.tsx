@@ -1,0 +1,47 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Suspense } from "react";
+
+import { listSteps } from "@/features/catalog/catalog";
+import { ScenePlayer } from "@/features/scenes/scene-player";
+import { findScene, scenes } from "@/sim/scenes/index.ts";
+
+export function generateStaticParams() {
+  return scenes.map((scene) => ({ slug: scene.slug }));
+}
+
+export async function generateMetadata({ params }: PageProps<"/scenes/[slug]">): Promise<Metadata> {
+  const { slug } = await params;
+  return { title: findScene(slug)?.title ?? slug };
+}
+
+export default function ScenePage({ params }: PageProps<"/scenes/[slug]">) {
+  return (
+    <Suspense fallback={<div className="min-h-screen" />}>
+      <SceneContent params={params} />
+    </Suspense>
+  );
+}
+
+async function SceneContent({ params }: { params: PageProps<"/scenes/[slug]">["params"] }) {
+  const { slug } = await params;
+  const scene = findScene(slug);
+  if (!scene) notFound();
+  const stepBuilt = listSteps().some((step) => step.slug === scene.stepSlug);
+  return (
+    <div className="flex max-w-4xl flex-col gap-4">
+      <p className="text-sm text-ink-secondary">
+        Scene from the step{" "}
+        {stepBuilt ? (
+          <Link href={`/steps/${scene.stepSlug}`} className="font-mono text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+            {scene.stepSlug}
+          </Link>
+        ) : (
+          <span className="font-mono text-ink">{scene.stepSlug} (not built yet)</span>
+        )}
+      </p>
+      <ScenePlayer slug={scene.slug} showSceneLink={false} />
+    </div>
+  );
+}

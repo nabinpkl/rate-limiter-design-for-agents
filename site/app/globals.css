@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+/* Semantic tokens. Each color names a meaning, never a decoration. */
+:root {
+  --paper: oklch(0.985 0.004 85);
+  --surface: oklch(0.955 0.006 85);
+  --ink: oklch(0.22 0.01 260);
+  --ink-secondary: oklch(0.45 0.012 260);
+  --ink-hint: oklch(0.55 0.01 260);
+  --rule: oklch(0.86 0.008 85);
+  --accent: oklch(0.48 0.13 255);
+  --admitted: oklch(0.55 0.13 150);
+  --rejected: oklch(0.56 0.19 28);
+  --level: oklch(0.4 0.02 260);
+  --marker: oklch(0.8 0.01 85);
+  --playhead: oklch(0.48 0.13 255);
+  --group-office: oklch(0.55 0.11 230);
+  --group-abuser: oklch(0.6 0.15 55);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: oklch(0.18 0.008 260);
+    --surface: oklch(0.225 0.01 260);
+    --ink: oklch(0.93 0.006 85);
+    --ink-secondary: oklch(0.74 0.01 85);
+    --ink-hint: oklch(0.64 0.01 85);
+    --rule: oklch(0.33 0.012 260);
+    --accent: oklch(0.74 0.12 250);
+    --admitted: oklch(0.72 0.14 150);
+    --rejected: oklch(0.7 0.17 28);
+    --level: oklch(0.82 0.02 85);
+    --marker: oklch(0.36 0.012 260);
+    --playhead: oklch(0.74 0.12 250);
+    --group-office: oklch(0.72 0.11 230);
+    --group-abuser: oklch(0.76 0.14 60);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --paper: oklch(0.18 0.008 260);
+  --surface: oklch(0.225 0.01 260);
+  --ink: oklch(0.93 0.006 85);
+  --ink-secondary: oklch(0.74 0.01 85);
+  --ink-hint: oklch(0.64 0.01 85);
+  --rule: oklch(0.33 0.012 260);
+  --accent: oklch(0.74 0.12 250);
+  --admitted: oklch(0.72 0.14 150);
+  --rejected: oklch(0.7 0.17 28);
+  --level: oklch(0.82 0.02 85);
+  --marker: oklch(0.36 0.012 260);
+  --playhead: oklch(0.74 0.12 250);
+  --group-office: oklch(0.72 0.11 230);
+  --group-abuser: oklch(0.76 0.14 60);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-hint: var(--ink-hint);
+  --color-rule: var(--rule);
+  --color-accent: var(--accent);
+  --color-admitted: var(--admitted);
+  --color-rejected: var(--rejected);
+  --font-sans: var(--font-plex-sans);
+  --font-mono: var(--font-plex-mono);
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+/* Rendered Markdown from the skill folder. */
+.prose-catalog {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.prose-catalog h1 { font-size: 2rem; line-height: 1.2; font-weight: 600; margin: 0 0 1rem; }
+.prose-catalog h2 { font-size: 1.35rem; font-weight: 600; margin: 2.25rem 0 0.75rem; }
+.prose-catalog h3 { font-size: 1.1rem; font-weight: 600; margin: 1.75rem 0 0.5rem; }
+.prose-catalog p, .prose-catalog ul, .prose-catalog ol { margin: 0 0 1rem; }
+.prose-catalog ul { list-style: disc; padding-left: 1.25rem; }
+.prose-catalog ol { list-style: decimal; padding-left: 1.5rem; }
+.prose-catalog li { margin: 0.25rem 0; }
+.prose-catalog a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.prose-catalog a:hover { text-decoration-thickness: 2px; }
+.prose-catalog code { font-family: var(--font-plex-mono); font-size: 0.875em; background: var(--surface); padding: 0.1em 0.3em; border-radius: 3px; }
+.prose-catalog pre { background: var(--surface); padding: 0.875rem 1rem; border-radius: 4px; overflow-x: auto; margin: 0 0 1rem; font-size: 0.85rem; }
+.prose-catalog pre code { background: none; padding: 0; }
+.prose-catalog .table-scroll { overflow-x: auto; margin: 0 0 1.25rem; }
+.prose-catalog table { border-collapse: collapse; font-size: 0.9rem; min-width: 32rem; width: 100%; }
+.prose-catalog th { text-align: left; font-weight: 600; color: var(--ink-secondary); border-bottom: 1px solid var(--rule); padding: 0.4rem 0.75rem 0.4rem 0; vertical-align: bottom; }
+.prose-catalog td { border-bottom: 1px solid var(--rule); padding: 0.45rem 0.75rem 0.45rem 0; vertical-align: top; }
+.prose-catalog strong { font-weight: 600; }

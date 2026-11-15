@@ -1,0 +1,93 @@
+// Reads the skill folder's Markdown, the single source the site renders (ADR 0005).
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+import { Marked, type Tokens } from "marked";
+
+export const SKILL_DIR = path.join(process.cwd(), "..", "skills", "rate-limiter-design");
+const STEPS_DIR = path.join(SKILL_DIR, "steps");
+const SCENE_MARKER = /<!--\s*scene:\s*([a-z0-9-]+)\s*-->/g;
+
+export interface StepFile {
+  slug: string;
+  order: number;
+  title: string;
+  fileName: string;
+}
+
+export type CatalogSegment = { kind: "html"; html: string } | { kind: "scene"; slug: string };
+
+function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/<[^>]+>/g, "")
+    .replace(/[`*]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+// Links between skill files point at .md paths; on the site they become routes.
+function siteHref(href: string): string {
+  if (/^[a-z]+:/i.test(href) || href.startsWith("#")) return href;
+  const [file, anchor] = href.split("#");
+  const name = path.basename(file, ".md");
+  const step = /^\d+-(.+)$/.exec(name);
+  const route = step ? `/steps/${step[1]}` : file.endsWith(".md") ? `/catalog/${name}` : href;
+  return anchor ? `${route}#${anchor}` : route;
+}
+
+const marked = new Marked({
+  gfm: true,
+  renderer: {
+    heading({ tokens, depth }: Tokens.Heading) {
+      const html = this.parser.parseInline(tokens);
+      return `<h${depth} id="${slugify(html)}">${html}</h${depth}>\n`;
+    },
+    table(token: Tokens.Table) {
+      const head = token.header.map((cell) => `<th>${this.parser.parseInline(cell.tokens)}</th>`).join("");
+      const rows = token.rows.map((row) => `<tr>${row.map((cell) => `<td>${this.parser.parseInline(cell.tokens)}</td>`).join("")}</tr>`).join("");
+      return `<div class="table-scroll"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>\n`;
+    },
+    link({ href, tokens }: Tokens.Link) {
+      return `<a href="${siteHref(href)}">${this.parser.parseInline(tokens)}</a>`;
+    },
+  },
+});
+
+export function renderSegments(markdown: string): CatalogSegment[] {
+  const segments: CatalogSegment[] = [];
+  let last = 0;
+  for (const match of markdown.matchAll(SCENE_MARKER)) {
+    segments.push({ kind: "html", html: marked.parse(markdown.slice(last, match.index)) as string });
+    segments.push({ kind: "scene", slug: match[1] });
+    last = match.index + match[0].length;
+  }
+  segments.push({ kind: "html", html: marked.parse(markdown.slice(last)) as string });
+  return segments;
+}
+
+export function listSteps(): StepFile[] {
+  return readdirSync(STEPS_DIR)
+    .filter((name) => /^\d+-.+\.md$/.test(name))
+    .map((fileName) => {
+      const [, order, slug] = /^(\d+)-(.+)\.md$/.exec(fileName)!;
+      const firstHeading = /^#\s+(.+)$/m.exec(readFileSync(path.join(STEPS_DIR, fileName), "utf-8"));
+      return { slug, order: Number(order), title: firstHeading ? firstHeading[1].replace(/`/g, "") : slug, fileName };
+    })
+    .sort((a, b) => a.order - b.order);
+}
+
+export function readStep(slug: string): string | null {
+  const step = listSteps().find((s) => s.slug === slug);
+  return step ? readFileSync(path.join(STEPS_DIR, step.fileName), "utf-8") : null;
+}
+
+export function listCatalogPages(): string[] {
+  return readdirSync(SKILL_DIR)
+    .filter((name) => name.endsWith(".md") && name !== "SKILL.md")
+    .map((name) => path.basename(name, ".md"));
+}
+
+export function readCatalogPage(name: string): string | null {
+  return listCatalogPages().includes(name) ? readFileSync(path.join(SKILL_DIR, `${name}.md`), "utf-8") : null;
+}
