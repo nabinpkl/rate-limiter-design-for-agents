@@ -3,7 +3,7 @@
 // verified identities counted separately, only the abuser meets the IP limit.
 
 import { poissonArrivals, seededRandom } from "../random.ts";
-import { takeTokens, type TokenBucketState } from "../token-bucket.ts";
+import { takeTokens, tokensAtMilli, type TokenBucketState } from "../token-bucket.ts";
 import type { Lane, LaneDecision, SceneDefinition, SceneRequest } from "./scene.ts";
 
 const DURATION_MS = 10000;
@@ -64,7 +64,7 @@ export const sharedIpScene: SceneDefinition = {
         // A verified user is counted under their identity, not against the IP.
         const b = takeTokens(userConfig, perUser.get(r.client) ?? null, r.tMs);
         perUser.set(r.client, b.state);
-        const ipLevel = ipForAnonymous ? takeTokens(ipConfig, ipForAnonymous, r.tMs, 0).decision.remainingMilli / 1000 : ipConfig.capacity;
+        const ipLevel = ipForAnonymous ? tokensAtMilli(ipConfig, ipForAnonymous, r.tMs) / 1000 : ipConfig.capacity;
         separateDecisions.push({ tMs: r.tMs, group: r.group, allowed: b.decision.allowed, level: ipLevel });
       } else {
         const b = takeTokens(ipConfig, ipForAnonymous, r.tMs);

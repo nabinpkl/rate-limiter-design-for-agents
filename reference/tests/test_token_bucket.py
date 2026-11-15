@@ -1,7 +1,7 @@
 import pytest
 
 from ratelimit_ref.algorithms.token_bucket import (
-    CostExceedsCapacity,
+    CostError,
     TokenBucketConfig,
     TokenBucketConfigError,
     take,
@@ -24,7 +24,7 @@ def test_token_bucket_vector(case: dict) -> None:
     for index, op in enumerate(case["ops"]):
         expect = op["expect"]
         if "error" in expect:
-            with pytest.raises(CostExceedsCapacity) as raised:
+            with pytest.raises(CostError) as raised:
                 take(config, state, op["t_ms"], op["cost"])
             assert raised.value.code == expect["error"]
             continue

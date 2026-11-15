@@ -3,7 +3,7 @@
 // vectors/fixed-window.json and vectors/sliding-window-counter.json.
 // Neither counts a rejected request. Windows are aligned to time zero.
 
-import { CostExceedsCapacity } from "./token-bucket.ts";
+import { checkCost } from "./token-bucket.ts";
 
 export interface WindowConfig {
   limit: number;
@@ -39,7 +39,7 @@ export function takeFixedWindow(
   nowMs: number,
   cost = 1,
 ): { decision: WindowDecision; state: WindowState } {
-  if (cost > config.limit) throw new CostExceedsCapacity(`cost ${cost} exceeds limit ${config.limit}`);
+  checkCost(cost, config.limit, "limit");
   const { state: current, effectiveMs } = advance(config, state, nowMs);
   if (current.currentCount + cost <= config.limit) {
     const next = { ...current, currentCount: current.currentCount + cost };
@@ -58,7 +58,7 @@ export function takeSlidingWindowCounter(
   nowMs: number,
   cost = 1,
 ): { decision: WindowDecision; state: WindowState } {
-  if (cost > config.limit) throw new CostExceedsCapacity(`cost ${cost} exceeds limit ${config.limit}`);
+  checkCost(cost, config.limit, "limit");
   const W = config.windowMs;
   const { state: current, effectiveMs } = advance(config, state, nowMs);
   const elapsed = effectiveMs - current.windowIndex * W;

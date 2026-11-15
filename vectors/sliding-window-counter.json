@@ -31,6 +31,15 @@
         { "t_ms": 400, "op": "take", "cost": 1, "expect": { "allowed": false, "remaining": 0, "retry_after_ms": 1100 } },
         { "t_ms": 1500, "op": "take", "cost": 1, "expect": { "allowed": true, "remaining": 0, "retry_after_ms": 0 } }
       ]
+    },
+    {
+      "name": "a negative or zero cost is an error",
+      "config": { "limit": 2, "window_ms": 1000 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "cost": -1, "expect": { "error": "invalid_cost" } },
+        { "t_ms": 0, "op": "take", "cost": 0, "expect": { "error": "invalid_cost" } },
+        { "t_ms": 0, "op": "take", "cost": 2, "expect": { "allowed": true, "remaining": 0, "retry_after_ms": 0 } }
+      ]
     }
   ]
 }

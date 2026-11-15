@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { CostExceedsCapacity, LimitConfigError, takeTokens, validateTokenBucketConfig, type TokenBucketState } from "./token-bucket.ts";
+import { CostError, LimitConfigError, takeTokens, validateTokenBucketConfig, type TokenBucketState } from "./token-bucket.ts";
 import { loadVectorCases } from "./vectors.ts";
 
 for (const vectorCase of loadVectorCases("token-bucket")) {
@@ -15,7 +15,7 @@ for (const vectorCase of loadVectorCases("token-bucket")) {
     let state: TokenBucketState | null = null;
     vectorCase.ops!.forEach((op, index) => {
       if ("error" in op.expect) {
-        assert.throws(() => takeTokens(config, state, op.t_ms, op.cost), (e: unknown) => e instanceof CostExceedsCapacity && e.code === op.expect.error);
+        assert.throws(() => takeTokens(config, state, op.t_ms, op.cost), (e: unknown) => e instanceof CostError && e.code === op.expect.error);
         return;
       }
       const result = takeTokens(config, state, op.t_ms, op.cost);

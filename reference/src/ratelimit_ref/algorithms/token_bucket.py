@@ -19,10 +19,22 @@ class TokenBucketConfigError(ValueError):
         self.code = code
 
 
-class CostExceedsCapacity(ValueError):
+class CostError(ValueError):
+    """A cost the limit cannot charge. An error, never a rejection: retrying cannot help."""
+
+    code = "cost_error"
+
+
+class CostExceedsCapacity(CostError):
     """A request costs more than the bucket can ever hold."""
 
     code = "cost_exceeds_capacity"
+
+
+class InvalidCost(CostError):
+    """A cost that is not a positive integer. A negative cost would add tokens."""
+
+    code = "invalid_cost"
 
 
 @dataclass(frozen=True)
@@ -71,6 +83,8 @@ def take(
     now_ms: int,
     cost: int = 1,
 ) -> tuple[TokenBucketDecision, TokenBucketState]:
+    if isinstance(cost, bool) or not isinstance(cost, int) or cost < 1:
+        raise InvalidCost(f"cost must be a positive integer, got {cost!r}")
     if cost > config.capacity:
         raise CostExceedsCapacity(f"cost {cost} exceeds capacity {config.capacity}")
     if state is None:

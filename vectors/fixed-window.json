@@ -28,6 +28,15 @@
       "ops": [
         { "t_ms": 0, "op": "take", "cost": 3, "expect": { "error": "cost_exceeds_capacity" } }
       ]
+    },
+    {
+      "name": "a negative or zero cost is an error",
+      "config": { "limit": 2, "window_ms": 1000 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "cost": -1, "expect": { "error": "invalid_cost" } },
+        { "t_ms": 0, "op": "take", "cost": 0, "expect": { "error": "invalid_cost" } },
+        { "t_ms": 0, "op": "take", "cost": 2, "expect": { "allowed": true, "remaining": 0, "retry_after_ms": 0 } }
+      ]
     }
   ]
 }

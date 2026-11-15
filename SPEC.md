@@ -115,7 +115,7 @@ Must-haves:
 | `failed-lookup-limit` | `scale-or-attack-only` | Failed key verifications are limited per IP |
 | `shared-count` | `standing-bypass` | A caller has one count, shared by every worker, thread and instance that serves them |
 | `atomic-count` | `concurrency-slip` | Read, decision and write are one atomic step |
-| `cost-per-route` | `scale-or-attack-only` | Each route's cost reaches the limiter, heavy routes cost more than 1, and a cost above the capacity is rejected with a clear error |
+| `cost-per-route` | `scale-or-attack-only` | Each route's cost reaches the limiter, heavy routes cost more than 1, a cost above the capacity is rejected with a clear error, and a cost below 1 is an error, never a credit |
 | `limit-from-plan` | `operability` | The limit applied is chosen by the caller's plan |
 
 ### 3.3 `distributed-limit`

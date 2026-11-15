@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { CostExceedsCapacity } from "./token-bucket.ts";
+import { CostError } from "./token-bucket.ts";
 import { takeFixedWindow, takeSlidingWindowCounter, type WindowState } from "./window-limit.ts";
 import { loadVectorCases } from "./vectors.ts";
 
@@ -14,7 +14,7 @@ for (const [algorithm, take] of Object.entries(algorithms)) {
       let state: WindowState | null = null;
       vectorCase.ops!.forEach((op, index) => {
         if ("error" in op.expect) {
-          assert.throws(() => take(config, state, op.t_ms, op.cost), (e: unknown) => e instanceof CostExceedsCapacity);
+          assert.throws(() => take(config, state, op.t_ms, op.cost), (e: unknown) => e instanceof CostError && e.code === op.expect.error);
           return;
         }
         const result = take(config, state, op.t_ms, op.cost);

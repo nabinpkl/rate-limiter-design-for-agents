@@ -7,45 +7,45 @@
   "runs": [
     {
       "mode": "baseline",
-      "api_cpu_seconds": 1.0,
+      "api_cpu_seconds": 1.06,
       "edge_cpu_seconds": 0.13,
-      "wall_seconds": 18.1,
-      "api_cpu_share": 0.05,
+      "wall_seconds": 18.0,
+      "api_cpu_share": 0.06,
       "flood": null,
       "probe": {
         "url": "http://edge:8080/public/ping",
         "duration_s": 14.0,
-        "admitted_span_s": 13.91,
+        "admitted_span_s": 13.906,
         "sent": 140,
         "statuses": {
           "200": 140
         },
         "latency_ms": {
-          "p50": 3.36,
-          "p95": 7.06,
-          "p99": 10.49
+          "p50": 3.35,
+          "p95": 7.21,
+          "p99": 14.66
         }
       }
     },
     {
       "mode": "edge",
-      "api_cpu_seconds": 1.26,
-      "edge_cpu_seconds": 15.2,
-      "wall_seconds": 20.8,
-      "api_cpu_share": 0.06,
+      "api_cpu_seconds": 2.38,
+      "edge_cpu_seconds": 15.33,
+      "wall_seconds": 21.1,
+      "api_cpu_share": 0.11,
       "flood": {
         "url": "http://edge:8080/public/ping",
         "duration_s": 20.0,
-        "admitted_span_s": 19.999,
-        "sent": 376485,
+        "admitted_span_s": 19.989,
+        "sent": 323323,
         "statuses": {
-          "429": 376045,
-          "200": 440
+          "429": 322884,
+          "200": 439
         },
         "latency_ms": {
-          "p50": 9.6,
-          "p95": 15.74,
-          "p99": 30.43
+          "p50": 9.94,
+          "p95": 22.9,
+          "p99": 47.36
         }
       },
       "probe": {
@@ -57,45 +57,45 @@
           "200": 140
         },
         "latency_ms": {
-          "p50": 1.28,
-          "p95": 8.97,
-          "p99": 57.64
+          "p50": 1.24,
+          "p95": 84.16,
+          "p99": 418.34
         }
       }
     },
     {
       "mode": "app",
-      "api_cpu_seconds": 18.01,
-      "edge_cpu_seconds": 11.74,
+      "api_cpu_seconds": 18.45,
+      "edge_cpu_seconds": 12.12,
       "wall_seconds": 20.9,
-      "api_cpu_share": 0.86,
+      "api_cpu_share": 0.88,
       "flood": {
         "url": "http://edge:8081/public/ping",
         "duration_s": 20.0,
-        "admitted_span_s": 19.999,
-        "sent": 436292,
+        "admitted_span_s": 20.0,
+        "sent": 405608,
         "statuses": {
           "200": 439,
-          "429": 435853
+          "429": 405169
         },
         "latency_ms": {
-          "p50": 8.55,
-          "p95": 11.25,
-          "p99": 19.58
+          "p50": 8.77,
+          "p95": 14.52,
+          "p99": 32.87
         }
       },
       "probe": {
         "url": "http://edge:8081/public/ping",
         "duration_s": 14.0,
-        "admitted_span_s": 13.907,
+        "admitted_span_s": 14.052,
         "sent": 140,
         "statuses": {
           "200": 140
         },
         "latency_ms": {
-          "p50": 3.94,
-          "p95": 9.54,
-          "p99": 13.85
+          "p50": 4.25,
+          "p95": 58.9,
+          "p99": 208.01
         }
       }
     }

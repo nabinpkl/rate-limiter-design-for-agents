@@ -92,6 +92,18 @@
         { "t_ms": 9000000, "op": "take", "cost": 1,
           "expect": { "allowed": true, "remaining_milli": 999999000, "retry_after_ms": 0 } }
       ]
+    },
+    {
+      "name": "a negative or zero cost is an error, never extra tokens",
+      "config": { "capacity": 5, "refill_tokens": 1, "period_ms": 1000 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "cost": -3,
+          "expect": { "error": "invalid_cost" } },
+        { "t_ms": 0, "op": "take", "cost": 0,
+          "expect": { "error": "invalid_cost" } },
+        { "t_ms": 0, "op": "take", "cost": 5,
+          "expect": { "allowed": true, "remaining_milli": 0, "retry_after_ms": 0 } }
+      ]
     }
   ]
 }

@@ -36,3 +36,20 @@ sweep sweep_script:
 # Measured run for the ip-limit-at-the-edge step: one flood, rejected at the edge, then in the app.
 measure-edge:
     cd reference && docker compose --profile tools build -q && uv run python -m loadtest.measure_edge
+
+# Switch the edge's per-IP limit between log-only and enforce, without a deploy:
+# `just edge-mode log-only` or `just edge-mode enforce`. nginx tests the new
+# configuration first and keeps the running one if the test fails.
+edge-mode mode:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{mode}}" in
+      log-only) value=on ;;
+      enforce) value=off ;;
+      *) echo "mode must be log-only or enforce" >&2; exit 1 ;;
+    esac
+    cd reference
+    sed -i.bak "s/^limit_req_dry_run .*;/limit_req_dry_run ${value};/" nginx/enforcement/mode.conf && rm nginx/enforcement/mode.conf.bak
+    docker compose exec -T edge nginx -t
+    docker compose exec -T edge nginx -s reload
+    echo "edge per-IP limit: {{mode}}"

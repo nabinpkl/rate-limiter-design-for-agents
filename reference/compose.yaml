@@ -10,6 +10,7 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/client_keys.js:/etc/nginx/njs/client_keys.js:ro
+      - ./nginx/enforcement:/etc/nginx/enforcement:ro
     ports:
       - "8080:8080"
     networks:
