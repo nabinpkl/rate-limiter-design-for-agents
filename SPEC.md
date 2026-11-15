@@ -50,7 +50,7 @@ that the audit must catch.
 | `ip-limit-at-the-edge` | nginx in front of the app as the local edge; trusted client IP in the app | A flood rejected at nginx against the same flood rejected in the app: app CPU time and latency of legitimate requests | `window-edge`, `shared-ip` |
 | `identity-limit-one-server` | Verified API key, plan cache, token bucket in process and in a local Redis | Four workers with the in-process bucket against four workers with the shared bucket: requests admitted | `multi-worker` |
 | `distributed-limit` | Lua script with the Redis clock, timeout, three behaviors for a store outage, a second API that shares a limit | Redis stopped during a run, once per outage behavior | `store-outage` |
-| `quota-ledger` | Postgres ledger with hard and soft quotas | Concurrent charges at the limit: no overshoot for hard, recorded overage for soft; a retried request charged once | `rate-vs-quota` |
+| `quota-ledger` | Postgres ledger with hard and soft quotas | Concurrent charges at the limit: no overshoot for hard, recorded overage for soft; a retried request charged once; a retry after a refunded failure replays the failure | `rate-vs-quota` |
 | `llm-token-budget` | A fake streaming LLM upstream, charge after the response, a concurrency limit per caller | Overshoot against the stated bound; a client that disconnects mid-stream is still charged | `unknown-cost` |
 
 Everything else is listed, not built, in the coverage map.
@@ -73,6 +73,12 @@ repeated here. When a step file is written, its must-haves section becomes the
 only home of that list, and the list in this section is replaced by a link to
 the step file.
 
+The evidence behind the designs and must-haves is in
+[docs/research/rate-limiting-failure-modes.md](docs/research/rate-limiting-failure-modes.md):
+each failure mode there names the slugs it supports. A step file cites the
+primary sources directly, never the research file, because the skill folder
+links to nothing in this repository.
+
 ### 3.1 `ip-limit-at-the-edge`
 
 - **Layer.** The CDN, WAF or gateway. A flood rejected in the app still costs
@@ -86,15 +92,25 @@ the step file.
   and is never trusted.
 - **Origin access.** The origin accepts traffic only from the edge. Without
   this, an attacker calls the origin directly and the edge limit does nothing.
+  Mutual TLS from the edge, a tunnel or a private network is stronger than an
+  IP allowlist of edge ranges, and the origin's address is changed after the
+  move behind the edge, because the old one is already known.
 - **Shared IPs.** An office, a university or a mobile carrier puts many users
   behind one IPv4 address, so the IP limit is set high enough for a shared
   address and requests with a verified identity are not counted against it.
   The per-identity limit (`identity-limit-one-server`) is the strict one.
-- **IPv6.** One subscriber controls a whole /64, so IPv6 addresses are
-  grouped by /64.
-- **Algorithm.** Whatever the edge provides, usually a fixed window or a
-  sliding window counter. The `window-edge` scene shows a fixed window
-  admitting up to twice its limit across a boundary.
+- **IPv6.** An end site gets at least one /64 and usually more (a /56 is the
+  common home allocation), so one subscriber can rotate across 256 or more
+  /64 prefixes. IPv6 clients are keyed by /64, and a second, looser limit
+  counts them by /56.
+- **Algorithm.** Whatever the edge provides, and edges differ: nginx
+  `limit_req` is a leaky bucket, AWS API Gateway a token bucket, Cloudflare a
+  sliding window approximation. Where an edge offers only windows, the
+  sliding window counter is preferred; the `window-edge` scene shows a fixed
+  window admitting up to twice its limit across a boundary.
+- **Not a quota.** Edge limits are approximate by design (counted per data
+  center or per node). They protect servers and never enforce a paid
+  allowance or a spend cap.
 - **Reference.** nginx `limit_req` runs in Compose as the local edge. A
   Cloudflare rule is described in the step file and is not verified against a
   live account.
@@ -106,10 +122,11 @@ Must-haves:
 | Slug | Met when |
 |---|---|
 | `edge-enforces-ip-limit` | The per-IP limit is configured at the CDN, WAF or gateway, not in the app process |
-| `client-ip-from-trusted-hop` | The client IP is the edge's own header or the forwarded-header entry counted from the right by the number of trusted proxies; the leftmost entry is never used |
+| `client-ip-from-trusted-hop` | The client IP is the edge's own header or the forwarded-header entry counted from the right by the number of trusted proxies, with ports and brackets parsed off; the leftmost entry is never used |
 | `origin-accepts-edge-only` | The origin rejects traffic that did not come through the edge (edge IP ranges, an authenticated origin pull, or a private network) |
 | `shared-ip-headroom` | The IP limit is sized for a shared address, and requests with a verified identity are not counted against it |
 | `ipv6-grouped-by-64` | IPv6 clients are keyed by their /64 prefix |
+| `ipv6-coarse-prefix-limit` | A second, looser limit counts IPv6 clients by /56, so rotating across /64 prefixes still meets a limit |
 
 ### 3.2 `identity-limit-one-server`
 
@@ -159,12 +176,24 @@ Must-haves:
   3. local fallback: a strict in-process bucket per instance, sized as the
      limit divided by the expected instance count (the default for most
      routes).
-- **Redis instance.** Dedicated to limiting, or at least never shared with a
-  cache that evicts keys under memory pressure: eviction resets counters
-  without any error.
+
+  The same behavior applies when the limiter's own code raises, not only when
+  the store times out, so a bug in the limiter takes the outage path instead
+  of failing every request.
+- **Redis instance.** Dedicated to limiting and run with `maxmemory-policy
+  noeviction`. Eviction resets a counter without any error, and a dedicated
+  instance still evicts under the `volatile-*` policies because every limiter
+  key has a TTL. Managed Redis needs a custom parameter group: the ElastiCache
+  default is `volatile-lru`. Under `noeviction` a full store rejects writes,
+  and that error is handled as a store outage.
+- **Script.** Redis 5.0 or later, so a script that reads `TIME` and then
+  writes replicates its effects. A `NOSCRIPT` error reloads the script and
+  retries once before it counts as an outage. Every key the script touches is
+  passed in `KEYS`.
 - **Expiry.** Every key expires after its full refill time plus a margin.
 - **State loss.** A failover loses recent writes and partly refills buckets.
   This is accepted for rate limits and is the reason quotas do not live here.
+  The limiter never reads from a replica.
 - **Several limits on one request.** All limits are checked and consumed in
   one script call, all or nothing, so a rejection by one limit does not
   consume from another. Limits kept in different stores are checked cheapest
@@ -182,9 +211,9 @@ Must-haves:
 | `store-clock` | The script reads the store's clock (Redis `TIME`), not the instance's |
 | `elapsed-floor-zero` | A clock that steps back adds no tokens and removes none |
 | `store-timeout` | The store call has a client timeout, and a timeout is handled as a store outage |
-| `outage-behavior-per-route` | Each route is assigned one of open, closed or local fallback; the local fallback is sized as the limit divided by the expected instance count |
+| `outage-behavior-per-route` | Each route is assigned one of open, closed or local fallback, used on a store timeout, a store error or an exception in the limiter code; the local fallback is sized as the limit divided by the expected instance count |
 | `outage-counted` | Every request decided under an outage behavior is counted in a metric |
-| `no-evicting-store` | The limiter's Redis is not shared with a cache that evicts keys under memory pressure |
+| `no-evicting-store` | The limiter's Redis runs `maxmemory-policy noeviction`, is not shared with a cache, and handles an out-of-memory write error as a store outage |
 | `keys-expire` | Every limiter key expires after its full refill time plus a margin |
 | `all-or-nothing-limits` | Limits in one store are checked and consumed in one call; limits in different stores are checked cheapest first and earlier ones are refunded on a later rejection |
 | `service-scoped-keys` | A limit private to one service has the service name in its key; a shared limit uses a shared prefix |
@@ -205,7 +234,12 @@ Postgres.
   insert the event, then update the counter. The transaction never stays open
   while the request runs, or the tenant's row is locked for the whole request.
 - **Retries.** A client that repeats a request with the same idempotency key
-  hits the unique index and is not charged again.
+  hits the unique index and is not charged again. The idempotency record also
+  stores the first outcome. A retry of a finished request replays it,
+  including a failure that was refunded, so a retry never runs the work for
+  free. A retry while the first attempt still runs gets 409, and a different
+  request body under the same key gets 422 (the pattern of Stripe's API and
+  the IETF Idempotency-Key draft).
 - **Failures.** The charge happens before the work. If the work fails, a
   refund event reverses it. A crash between the two leaves the customer
   charged for one failed request; the event shows it, and the reconciliation
@@ -235,7 +269,8 @@ Must-haves (the "Applies to" column says which quota kind needs each one):
 |---|---|---|
 | `durable-ledger` | Both | Quota state lives in a durable database, not in the rate limiter's store |
 | `event-per-charge` | Both | Every charge and refund writes a usage event with tenant, period, cost, kind and request ID |
-| `idempotent-charge` | Both | A unique index on tenant and idempotency key makes a retried request free |
+| `idempotent-charge` | Both | A unique index on tenant and idempotency key stops a retried request from being charged twice |
+| `idempotency-stores-outcome` | Both | The idempotency record stores the first outcome; a retry replays it (a refunded failure included), a retry during the first attempt gets 409, a different body under the same key gets 422 |
 | `charge-outside-request-transaction` | Both | The charge commits in its own short transaction, never one held open while the request runs |
 | `refund-on-failure` | Both | A request whose work fails writes a refund event |
 | `period-rule` | Both | The period is calendar month in UTC and a charge belongs to the period it is made in |
@@ -303,11 +338,28 @@ referred to by its slug:
   per-caller rate from the observed distribution of real callers (well above
   the 99th percentile of legitimate use), and burst capacity from the largest
   legitimate burst (a page load, a batch job start).
-- **`rejection-response`.** 429 with `Retry-After`, a machine-readable error type that
-  separates a rate limit from a quota, and the request ID. The `RateLimit`
-  and `RateLimit-Policy` headers follow the IETF draft current at build time.
-- **`rejections-not-cached`.** A 429 has `Cache-Control: no-store`, or a CDN
-  may serve the rejection to other callers.
+- **`rejection-response`.** A caller limit answers 429; overload shedding
+  answers 503. `Retry-After` is in delay seconds with jitter, never an HTTP
+  date or a reset instant shared by every caller. The body has a
+  machine-readable error type that separates a rate limit from a quota, and
+  the request ID; a quota rejection that cannot clear soon says so instead of
+  inviting a retry. The `RateLimit` and `RateLimit-Policy` headers follow the
+  IETF draft current at build time, and the kit records which revision. The
+  partition key in the RateLimit headers never contains a raw API key or user ID.
+  Edge and gateway defaults are checked, not assumed (nginx `limit_req`
+  answers 503 unless configured).
+- **`rejections-not-cached`.** Two parts. A 429 or shedding 503 has
+  `Cache-Control: no-store`. CDN and proxy cache rules do not cache 4xx and
+  503 responses on limited routes: a status code TTL, a "cache everything"
+  rule or nginx `proxy_cache_valid any` with ignored headers overrides
+  `no-store`, and then one caller's rejection is served to others.
+- **`limit-change-staged`.** A change to limits, keys or limiter code is
+  rolled out like a deploy: validated before it propagates, staged by
+  percentage, and behind a switch that turns enforcement off without a
+  deploy. An invalid configuration falls back to the last valid one.
+- **`rejected-requests-counted-policy`.** Each limit states whether rejected
+  and failed requests consume from it, and the published documentation says
+  the same.
 - **`health-and-internal-exempt`.** Health checks and internal callers are exempt or have
   their own limits.
 - **`decisions-counted-and-logged`.** Decisions are counted by route, plan and outcome.

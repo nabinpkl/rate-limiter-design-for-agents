@@ -925,6 +925,10 @@ applies; recovery for the real user.
 
 ## Contradictions with the SPEC
 
+Status, 2026-11-15: all six were applied to SPEC.md and the coverage map,
+along with the five proposed slugs. The text below records the findings as
+they were before the fix.
+
 1. **Eviction on a dedicated limiter Redis.** SPEC section 3.3, must-have
    `distributed-limit/no-evicting-store`: "The limiter's Redis is not shared
    with a cache that evicts keys under memory pressure." A dedicated instance

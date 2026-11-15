@@ -9,7 +9,9 @@ Each entry has one of three statuses:
 - **Built.** A path step with a step file, named must-haves, running
   reference code, a measured result and a visual scene.
 - **Listed.** Not built. The entry says when the situation applies, what it
-  changes in the design, and which built parts still apply to it. A blueprint
+  changes in the design, and which built parts still apply to it. Where a
+  claim rests on outside evidence, a Sources line gives the primary source
+  with its date. A blueprint
   for a listed situation must say that the kit does not cover it and quote the
   entry.
 - **Out of scope.** A different problem. The entry says whose problem it is.
@@ -42,16 +44,22 @@ candidates to build.
 - **When:** an endpoint checks or sends a credential (login, one-time code,
   password reset).
 - **Changes:** three keys (account, IP, and the account and IP pair). Failed
-  and rejected attempts both count. Accounts are not locked, because a lockout
-  lets anyone who knows a username block that user; devices that logged in
-  successfully before are exempt from the per-account limit. A rejection has a
-  growing `Retry-After`; the server never sleeps. Sending a code is limited
+  and rejected attempts both count. The first defense is a wait that grows
+  per account, per IP and per pair, so an attacker who knows a username slows
+  that user but cannot lock them out; devices that logged in successfully
+  before are exempt from the per-account limit. Where NIST SP 800-63B
+  applies, consecutive failures on one authenticator are also capped at 100
+  or fewer, after which the authenticator is disabled and the user recovers
+  through a separate path; NIST lists growing waits, bot challenges and risk
+  signals as ways to keep an attacker from reaching that cap. A rejection has
+  a growing `Retry-After`; the server never sleeps. Sending a code is limited
   per phone number or email address, because each message costs money.
   Verifying a code is limited per code. Responses are identical for known and
   unknown accounts. One password tried across many accounts from many IPs
   passes every per-key limit and needs an alert on the total failed-login
   rate. When the store is down, use the local fallback, not fail closed.
 - **Reuse:** `ip-limit-at-the-edge` client IP rules, `distributed-limit` store rules, the common checks.
+- **Sources:** [NIST SP 800-63B revision 4, page rendered 2025-08-26](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
 ### `expensive-endpoints`
 - **When:** a route does heavy work per request (exports, reports, large
@@ -72,8 +80,16 @@ candidates to build.
   the local bucket, and the bucket lowers its rate, because other systems may
   use the same provider account. Interactive calls and background jobs get
   separate shares. Retries back off with jitter. GCRA or a leaky bucket queue
-  fits better than a token bucket.
+  fits better than a token bucket. A provider SDK's own retries are turned
+  off or counted in the bucket, or each call is retried at two layers. A
+  cached "over the limit" verdict is keyed by the provider's own scope (the
+  credential or installation) and expires at that limit's reset
+  (`local-block-cache-expires`); a verdict cached past its reset or under a
+  wider key blocks callers who are not limited. Assume the provider counts
+  rejected and failed calls against the limit unless its docs say otherwise,
+  and model its own token counting rule, which may differ from the bill.
 - **Reuse:** `distributed-limit` store rules.
+- **Sources:** [GitHub availability report, April 2026, published 2026-05-14](https://github.blog/news-insights/company-news/github-availability-report-april-2026); [AWS Builders' Library, timeouts, retries and backoff with jitter, 2019-12-05](https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter); [Anthropic docs, rate limits, no date verifiable](https://platform.claude.com/docs/en/api/rate-limits); [OpenAI docs, rate limits, no date verifiable](https://developers.openai.com/api/docs/guides/rate-limits); [Discord docs, rate limits, no date verifiable](https://docs.discord.com/developers/topics/rate-limits).
 
 ### `org-and-user-hierarchy`
 - **When:** an organization has many users or keys and both levels have
@@ -101,8 +117,11 @@ candidates to build.
 - **When:** the server is unhealthy whoever the callers are.
 - **Changes:** the signals are queue depth, latency and requests in flight,
   not per-caller counts. Requests are shed by priority and get 503, not 429.
-  It is a separate component from caller limits.
+  It is a separate component from caller limits. An emergency throttle is
+  raised again in steps, each held until latency and error rate are stable;
+  lifting it at once brings back the load that caused it.
 - **Reuse:** the common checks on response format and metrics.
+- **Sources:** [Google SRE book, Handling Overload, 2017](https://sre.google/sre-book/handling-overload/); [Google SRE book, Addressing Cascading Failures, 2017](https://sre.google/sre-book/addressing-cascading-failures/); [Slack Engineering, incident of 2022-02-22, published 2022-04-26](https://slack.engineering/slacks-incident-on-2-22-22/).
 
 ### `websockets-and-streams`
 - **When:** connections stay open (WebSocket, server-sent events).
@@ -114,8 +133,13 @@ candidates to build.
 ### `batch-and-graphql`
 - **When:** one HTTP request carries many operations.
 - **Changes:** cost is the number of operations or the query's computed
-  complexity, known before execution. Batch size has a cap.
+  complexity, known before execution from its worst case. Batch size and the
+  cost of one request have caps, and requests in flight per caller are
+  limited as well. Shopify charges the worst case up front and refunds the
+  difference after execution, which is the `reservation-for-unknown-cost`
+  pattern.
 - **Reuse:** `identity-limit-one-server` weighted cost.
+- **Sources:** [GitHub docs, GraphQL rate and query limits, no date verifiable](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api); [Shopify docs, GraphQL Admin API rate limits, no date verifiable](https://shopify.dev/docs/apps/build/apis/graphql-admin/rate-limits).
 
 ### `uploads-and-bandwidth`
 - **When:** the scarce thing is bytes, not requests.
@@ -146,8 +170,10 @@ candidates to build.
 - **When:** services call each other.
 - **Changes:** the key is the calling service. The original caller's identity
   is passed along so its limit applies once, at the entry. Retries between
-  services need a retry budget, or one failure multiplies load.
+  services need a retry budget and happen at one layer only, or one failure
+  multiplies load at every hop.
 - **Reuse:** `distributed-limit`.
+- **Sources:** [AWS Builders' Library, timeouts, retries and backoff with jitter, 2019-12-05](https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter); [Google SRE book, Handling Overload, 2017](https://sre.google/sre-book/handling-overload/).
 
 ### `background-jobs`
 - **When:** tenants enqueue work that shared workers process.
@@ -194,8 +220,11 @@ candidates to build.
   the added latency per check. The local fallback for a store outage does not
   exist. Use the platform's firewall or edge middleware for `ip-limit-at-the-edge`. The
   platform's own concurrency cap is also a limit and should be set
-  deliberately.
+  deliberately, because it also bounds the number of store connections. The
+  store client is created outside the request handler so warm instances
+  reuse it.
 - **Reuse:** all of `distributed-limit` except the local fallback; `quota-ledger` and `llm-token-budget` unchanged.
+- **Sources:** [AWS docs, Lambda concurrency, no date verifiable](https://docs.aws.amazon.com/lambda/latest/dg/lambda-concurrency.html); [AWS docs, ElastiCache troubleshooting, no date verifiable](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/wwe-troubleshooting.html); [Upstash docs, ratelimit features, no date verifiable](https://upstash.com/docs/redis/sdks/ratelimit-ts/features).
 
 ### `kubernetes`
 - **When:** the API runs as pods behind a gateway.
@@ -206,6 +235,7 @@ candidates to build.
   and per-route caps; ingress-nginx was retired in March 2026. Health probes
   are exempt.
 - **Reuse:** `ip-limit-at-the-edge`, `identity-limit-one-server` and `distributed-limit` unchanged.
+- **Sources:** [Kubernetes docs, Horizontal Pod Autoscaling, no date verifiable](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/); [Kubernetes blog, ingress-nginx retirement, 2025-11-11](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/).
 
 ### `shared-rate-limit-service`
 - **When:** many services need one policy.
@@ -222,13 +252,16 @@ candidates to build.
   overshoot. The quota ledger has one home region, or allowances are split
   per region.
 - **Reuse:** `distributed-limit` within each region.
+- **Sources:** [Envoy docs, global rate limiting, no date verifiable](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/other_features/global_rate_limiting); [Cloudflare docs, request rate calculation, 2026-04-16](https://developers.cloudflare.com/waf/rate-limiting-rules/request-rate/); [Upstash docs, ratelimit features, no date verifiable](https://upstash.com/docs/redis/sdks/ratelimit-ts/features).
 
 ### `redis-cluster`
 - **When:** one Redis is no longer enough.
 - **Changes:** keys are sharded. A script that touches several keys needs
   them in one slot (a hash tag), and a hash tag on the tenant puts all of a
-  large tenant's keys on one shard.
+  large tenant's keys on one shard. A failover can lose acknowledged writes,
+  which a rate limit accepts and a quota does not.
 - **Reuse:** `distributed-limit`.
+- **Sources:** [Redis docs, cluster specification, no date verifiable](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
 
 ### `other-language-stacks`
 - **When:** the target app is not Python.
@@ -251,8 +284,11 @@ How the number of callers changes the design:
 - **Changes:** memory is active keys times bytes per key, so measure the bytes
   per key. Expiry bounds it. State is created only after identity is
   verified, so an attacker cannot create keys. The sliding window log is
-  ruled out.
+  ruled out. An edge limiter forgets keys too when its memory is full (nginx
+  evicts the least recently used state from a full zone), so edge zones are
+  sized for the active key count.
 - **Reuse:** `distributed-limit`.
+- **Sources:** [Redis docs, key eviction, no date verifiable](https://redis.io/docs/latest/develop/reference/eviction/); [nginx docs, ngx_http_limit_req_module, no date verifiable](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html).
 
 ### `high-request-rate`
 - **When:** limiter calls approach what one Redis can serve.
@@ -267,8 +303,9 @@ How the number of callers changes the design:
   leases a batch of tokens and spends it locally, which overshoots by at most
   instances times batch size. For quotas the same caller is one hot ledger
   row: lease chunks of the allowance from the ledger. A caller of this size usually
-  gets its own negotiated limits.
+  gets its own negotiated limits. Measure per-key load before sharding.
 - **Reuse:** `distributed-limit`, `quota-ledger`.
+- **Sources:** [Redis docs, cluster specification, no date verifiable](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/); [AWS docs, ElastiCache troubleshooting, no date verifiable](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/wwe-troubleshooting.html).
 
 ### `noisy-tenant-fairness`
 - **When:** the limits of all callers add up to more than the system's
@@ -282,8 +319,11 @@ How the number of callers changes the design:
 - **When:** many clients are rejected together and retry together.
 - **Changes:** add jitter to `Retry-After`, prefer a token bucket to a fixed
   window (a window reset releases everyone at once), and have clients back
-  off.
+  off. Restarts and reconnects after an outage are jittered too: several
+  public outages were prolonged by clients and tasks retrying in step once
+  the first fault was fixed.
 - **Reuse:** the common check on response format.
+- **Sources:** [Google Cloud incident report, 2025-06-13](https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW); [AWS service event summary, 2021-12-10](https://aws.amazon.com/message/12721/); [AWS Architecture Blog, exponential backoff and jitter, 2015-03-04](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/); [Google SRE book, Addressing Cascading Failures, 2017](https://sre.google/sre-book/addressing-cascading-failures/).
 
 ## 6. Listed: operations
 
@@ -325,8 +365,10 @@ How the number of callers changes the design:
   cost a large share of the allowance.
 - **Changes:** reserve an estimate before the call and settle after. Needs
   reservation rows with an expiry and a cleanup job, and over-reserving
-  blocks callers who would have fit.
+  blocks callers who would have fit. Shopify's GraphQL Admin API works this
+  way: it charges a query's worst-case cost and refunds the difference.
 - **Reuse:** `llm-token-budget`.
+- **Sources:** [Shopify docs, GraphQL Admin API rate limits, no date verifiable](https://shopify.dev/docs/apps/build/apis/graphql-admin/rate-limits).
 
 ### `tests-in-the-target-app`
 - **When:** the target app's test suite runs against the limiter.
@@ -336,13 +378,16 @@ How the number of callers changes the design:
 
 ### `client-retry-behavior`
 - **When:** we also write the client or SDK.
-- **Changes:** honor `Retry-After`, back off with jitter, cap retries.
+- **Changes:** honor `Retry-After`, back off with capped exponential delay
+  and full jitter, cap retries, and keep a retry budget so retries cannot
+  multiply load during an outage.
 - **Reuse:** none.
+- **Sources:** [AWS Architecture Blog, exponential backoff and jitter, 2015-03-04](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/); [AWS Builders' Library, timeouts, retries and backoff with jitter, 2019-12-05](https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter); [RFC 9110, 2022-06](https://www.rfc-editor.org/rfc/rfc9110).
 
 ## 7. Listed: algorithms
 
 Built: token bucket (`identity-limit-one-server`, `distributed-limit`), token bucket with debt and concurrency limit with leased slots (`llm-token-budget`), fixed window and
-sliding window counter (the `ip-limit-at-the-edge` step's visual scene; these are what edge products use),
+sliding window counter (the `ip-limit-at-the-edge` step's visual scene; Cloudflare and Kong use window counters, while nginx `limit_req` is a leaky bucket and AWS API Gateway a token bucket),
 and the ledger counter (`quota-ledger`).
 
 | Algorithm | When it fits | Why it is not built |

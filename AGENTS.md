@@ -27,7 +27,7 @@ the same change as the code they run.
   reference code, measured run, scene, trap fixture
   ([ADR 0004](docs/adr/0004-path-of-slices-and-coverage-map.md)).
 - A situation that comes up and is not built gets an entry in
-  `coverage-map.md` (When, Changes, Reuse) in the same change. It is not
+  `coverage-map.md` (When, Changes, Reuse, and Sources where a claim rests on outside evidence) in the same change. It is not
   built thinly and not left unrecorded.
 - Promoting a listed entry to a step: write the step file, give every
   must-have its own slug (`<step-slug>/<must-have-slug>`), move the entry to the map's built table, and add
