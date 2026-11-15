@@ -31,8 +31,8 @@ skills/rate-limiter-design/
 site/                         Next.js app, deployed to Vercel
   app/  sim/  scenes/
 vectors/
-  token-bucket.json  token-bucket-debt.json  fixed-window.json
-  sliding-window-counter.json
+  token-bucket.json  token-bucket-debt.json  concurrency-limit.json
+  fixed-window.json  sliding-window-counter.json
 reference/
   pyproject.toml  compose.yaml  nginx/
   src/ratelimit_ref/  tests/  loadtest/  traps/
@@ -51,7 +51,7 @@ that the audit must catch.
 | `identity-limit-one-server` | Verified API key, plan cache, token bucket in process and in a local Redis | Four workers with the in-process bucket against four workers with the shared bucket: requests admitted | `multi-worker` |
 | `distributed-limit` | Lua script with the Redis clock, timeout, three behaviors for a store outage, a second API that shares a limit | Redis stopped during a run, once per outage behavior | `store-outage` |
 | `quota-ledger` | Postgres ledger with hard and soft quotas | Concurrent charges at the limit: no overshoot for hard, recorded overage for soft; a retried request charged once | `rate-vs-quota` |
-| `llm-token-budget` | A fake streaming LLM upstream, charge after the response | Overshoot against the stated bound; a client that disconnects mid-stream is still charged | `unknown-cost` |
+| `llm-token-budget` | A fake streaming LLM upstream, charge after the response, a concurrency limit per caller | Overshoot against the stated bound; a client that disconnects mid-stream is still charged | `unknown-cost` |
 
 Everything else is listed, not built, in the coverage map.
 
@@ -258,6 +258,14 @@ Must-haves (the "Applies to" column says which quota kind needs each one):
 - **Overshoot bound.** At most the plan's `max_tokens` cap times the caller's
   concurrent requests. Both the cap and a concurrency limit per caller are
   must-haves, because without them the bound does not exist.
+- **Concurrency limit.** Each caller has a fixed number of slots in Redis. A
+  request acquires a slot before the upstream call and releases it when the
+  stream ends. A slot is a lease: it expires after a set time (default 60
+  seconds) and the request renews it while the stream runs, so a crashed
+  instance cannot hold a slot forever and a long stream does not lose its
+  slot. Acquire removes expired leases, counts the rest and adds the new
+  lease in one script call. A request rejected here gets a 429 and is not
+  charged.
 - **Streams.** Settlement runs when the stream ends for any reason, including
   a client disconnect, and the upstream call is cancelled on disconnect so it
   stops generating.
@@ -277,6 +285,7 @@ Must-haves:
 | `admit-above-zero` | A request is admitted only while the balance is above zero |
 | `max-tokens-cap` | Every upstream call sets the plan's `max_tokens` cap |
 | `concurrency-per-caller` | Requests in flight per caller are limited, and a slot is released when its stream ends |
+| `slots-are-leases` | A slot expires without renewal and is renewed while its stream runs |
 | `settle-on-any-end` | Settlement runs on every stream end: completion, error, timeout or client disconnect |
 | `cancel-on-disconnect` | A client disconnect cancels the upstream call |
 | `hard-quota-stops-new-requests` | Under a hard quota, no new request starts once the allowance is used |
@@ -344,7 +353,7 @@ version, so a later run can tell what has changed.
 
 An algorithm is implemented only where a step uses it: token bucket in Python,
 Lua and TypeScript; token bucket with debt in Python, Lua and TypeScript;
-fixed window and sliding window counter in TypeScript only, for the `ip-limit-at-the-edge` scenes.
+concurrency limit in Python, Lua and TypeScript; fixed window and sliding window counter in TypeScript only, for the `ip-limit-at-the-edge` scenes.
 
 All implementations use integer arithmetic so that Python, Lua and TypeScript
 agree exactly: time in whole milliseconds, tokens in thousandths of a token,
@@ -377,7 +386,11 @@ sleeping:
 
 The third operation has an earlier time than the second: it is the case for a
 clock that steps back, where elapsed time counts as zero. The `op` field also
-allows `settle` for the debt variant. The Lua script takes the time as an
+allows `settle` for the debt variant. The concurrency limit has its own
+operations, each with a lease ID: `acquire` (expects allowed or rejected and
+the slots in use), `renew` and `release`. Its cases include a lease that
+expires without release, a renewed lease that outlives the expiry time, and a
+release of a lease that has already expired. The Lua script takes the time as an
 argument only when the test harness loads it with a test flag; production
 reads Redis `TIME` ([ADR 0002](docs/adr/0002-shared-test-vectors.md)).
 
@@ -419,7 +432,7 @@ reads Redis `TIME` ([ADR 0002](docs/adr/0002-shared-test-vectors.md)).
 - **Package `ratelimit_ref`** (absolute imports): `algorithms/` (pure
   functions), `client_ip.py`, `identity.py` (key verification and plan
   cache), `stores/memory.py`, `stores/redis_store.py` with
-  `token_bucket.lua`, `outage.py` (the three store outage behaviors),
+  `token_bucket.lua` and `concurrency_limit.lua`, `outage.py` (the three store outage behaviors),
   `quota/ledger.py`, `llm_budget.py`, `settings.py` (every limit, URL, port
   and timeout), `app.py`.
 - **Routes.**
@@ -430,7 +443,7 @@ reads Redis `TIME` ([ADR 0002](docs/adr/0002-shared-test-vectors.md)).
   | `GET /api/items` | `identity-limit-one-server`, `distributed-limit` | Pre-auth IP check, per-key token bucket |
   | `POST /api/reports` | `identity-limit-one-server` | Per-key token bucket at cost 10 |
   | `POST /api/metered` | `quota-ledger` | Token bucket, then the ledger charge |
-  | `POST /api/chat` | `llm-token-budget` | Tokens per minute, then the ledger |
+  | `POST /api/chat` | `llm-token-budget` | Concurrency slot, tokens per minute, then the ledger |
 
 - **Trap fixtures.** `reference/traps/` has one small, runnable wrong version
   per trap (for example the bucket keyed on the raw header, the in-process
@@ -454,6 +467,7 @@ reads Redis `TIME` ([ADR 0002](docs/adr/0002-shared-test-vectors.md)).
 | Store outage | Three behaviors, chosen per route | Open or closed, set globally | Most routes need neither extreme. |
 | Quota charge | Charge first, refund on failure, idempotency key | Reserve, then commit | No reservation table or cleanup job; the cost is one known failure case. |
 | Unknown cost | Charge after, balance may go negative | Reserve an estimate | Reserving `max_tokens` blocks callers who would have fit. |
+| Concurrency limit | Built inside `llm-token-budget` as leases | Listed only | The overshoot bound depends on it. Leases cover a crashed instance and a long stream. |
 | Local edge | nginx in Compose | No runnable edge | the `ip-limit-at-the-edge` step's claim about app CPU has to be measured. |
 
 ## 10. Situations not built

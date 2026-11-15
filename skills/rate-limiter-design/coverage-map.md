@@ -28,7 +28,7 @@ step keeps the must-haves of the steps before it.
 | `identity-limit-one-server` | Callers have API keys or accounts. One server, several workers or threads. | The key comes from a verified identity. Counting is atomic and shared by every worker. Plan tiers and weighted cost. |
 | `distributed-limit` | Several instances, or several APIs that share limits | The store is a network dependency: one clock, timeouts, behavior when the store is down, eviction, several limits on one request. |
 | `quota-ledger` | An allowance per billing period that customers pay for | Rate limit and quota as two systems. A durable ledger. Hard and soft quotas and how each changes the design. |
-| `llm-token-budget` | Requests whose cost is known only after the response | Charging after the fact, the bound on overshoot, streamed responses that end early. Token rate plus token quota. |
+| `llm-token-budget` | Requests whose cost is known only after the response | Charging after the fact, the bound on overshoot, streamed responses that end early. Token rate plus token quota. A limit on requests in flight per caller. |
 
 Checks that apply to every step (rollout in log-only mode, choosing the
 numbers, response format, metrics, exemptions) are in `common-checks.md`.
@@ -60,7 +60,8 @@ candidates to build.
   10 requests per minute still allows 10 running at once. Slots are leases
   that expire and are renewed while a long job runs. Cost is weighted per
   route. Moving the work to a queue is often the better design.
-- **Reuse:** `identity-limit-one-server` weighted cost, `distributed-limit` store rules.
+- **Reuse:** `identity-limit-one-server` weighted cost, `distributed-limit` store rules, the
+  `llm-token-budget` concurrency limit (leased slots per caller).
 
 ### `outbound-third-party`
 - **When:** our code calls a provider that enforces its own limit.
@@ -340,7 +341,7 @@ How the number of callers changes the design:
 
 ## 7. Listed: algorithms
 
-Built: token bucket (`identity-limit-one-server`, `distributed-limit`), token bucket with debt (`llm-token-budget`), fixed window and
+Built: token bucket (`identity-limit-one-server`, `distributed-limit`), token bucket with debt and concurrency limit with leased slots (`llm-token-budget`), fixed window and
 sliding window counter (the `ip-limit-at-the-edge` step's visual scene; these are what edge products use),
 and the ledger counter (`quota-ledger`).
 
@@ -348,7 +349,6 @@ and the ledger counter (`quota-ledger`).
 |---|---|---|
 | `sliding-window-log` | Exact counts at low volume | Stores every timestamp; ruled out by `many-keys` |
 | `leaky-bucket-queue` | Shaping, where requests wait | Belongs to `outbound-third-party` |
-| `concurrency-limit` | Bounding work in flight | Belongs to `expensive-endpoints` |
 | `gcra` | Token bucket behavior with one stored value; can schedule a wait | Same decisions as token bucket; saves memory only at `many-keys` scale |
 | `adaptive-limits` | Limits that follow measured capacity | Belongs to `load-shedding` and `outbound-third-party` |
 
