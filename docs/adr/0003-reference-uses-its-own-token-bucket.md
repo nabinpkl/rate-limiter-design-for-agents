@@ -7,7 +7,7 @@ Status: proposed, 2026-11-15
 The Python `limits` library provides fixed window, moving window and sliding
 window counter strategies on Redis, and does not provide a token bucket. The
 reference implementation needs a token bucket with weighted cost (path steps
-P2 and P3) and one whose balance can go below zero (P5). Part of the
+`identity-limit-one-server` and `distributed-limit`) and one whose balance can go below zero (`llm-token-budget`). Part of the
 reference's job is to show the mechanism a reader would otherwise take on
 trust.
 
@@ -20,5 +20,5 @@ same, with the library's maintenance checked when it is adopted.
 ## Consequences
 
 - The reference has one Lua script to test and maintain.
-- The P2 step file describes both options, so a reader does not take the
+- The `identity-limit-one-server` step file describes both options, so a reader does not take the
   reference code as advice to write a limiter for every case.

@@ -27,7 +27,7 @@ skills/rate-limiter-design/
   common-checks.md
   choosing-the-numbers.md
   blueprint-template.md
-  steps/p1-ip-limit-at-the-edge.md ... p5-llm-token-budget.md
+  steps/1-ip-limit-at-the-edge.md ... 5-llm-token-budget.md
 site/                         Next.js app, deployed to Vercel
   app/  sim/  scenes/
 vectors/
@@ -47,11 +47,11 @@ that the audit must catch.
 
 | Step | Reference code | Measured run | Scene |
 |---|---|---|---|
-| P1 `ip-limit-at-the-edge` | nginx in front of the app as the local edge; trusted client IP in the app | A flood rejected at nginx against the same flood rejected in the app: app CPU time and latency of legitimate requests | `window-edge`, `shared-ip` |
-| P2 `identity-limit-one-server` | Verified API key, plan cache, token bucket in process and in a local Redis | Four workers with the in-process bucket against four workers with the shared bucket: requests admitted | `multi-worker` |
-| P3 `distributed-limit` | Lua script with the Redis clock, timeout, three behaviors for a store outage, a second API that shares a limit | Redis stopped during a run, once per outage behavior | `store-outage` |
-| P4 `quota-ledger` | Postgres ledger with hard and soft quotas | Concurrent charges at the limit: no overshoot for hard, recorded overage for soft; a retried request charged once | `rate-vs-quota` |
-| P5 `llm-token-budget` | A fake streaming LLM upstream, charge after the response | Overshoot against the stated bound; a client that disconnects mid-stream is still charged | `unknown-cost` |
+| `ip-limit-at-the-edge` | nginx in front of the app as the local edge; trusted client IP in the app | A flood rejected at nginx against the same flood rejected in the app: app CPU time and latency of legitimate requests | `window-edge`, `shared-ip` |
+| `identity-limit-one-server` | Verified API key, plan cache, token bucket in process and in a local Redis | Four workers with the in-process bucket against four workers with the shared bucket: requests admitted | `multi-worker` |
+| `distributed-limit` | Lua script with the Redis clock, timeout, three behaviors for a store outage, a second API that shares a limit | Redis stopped during a run, once per outage behavior | `store-outage` |
+| `quota-ledger` | Postgres ledger with hard and soft quotas | Concurrent charges at the limit: no overshoot for hard, recorded overage for soft; a retried request charged once | `rate-vs-quota` |
+| `llm-token-budget` | A fake streaming LLM upstream, charge after the response | Overshoot against the stated bound; a client that disconnects mid-stream is still charged | `unknown-cost` |
 
 Everything else is listed, not built, in the coverage map.
 
@@ -59,13 +59,13 @@ Everything else is listed, not built, in the coverage map.
 
 Each step file has these sections, in this order: situation, signals (intake
 answers and code patterns that select the step), blueprint, must-haves
-(numbered `P2-M1`, each one checkable in code or config), traps (each with the
+(numbered `identity-limit-one-server-M1`, each one checkable in code or config), traps (each with the
 symptom it produces), measured result, scene link, and the listed entries from
 the coverage map that most often come next.
 
 The designs below fix the direction. The step files have the full text.
 
-### 3.1 P1 `ip-limit-at-the-edge`
+### 3.1 `ip-limit-at-the-edge`
 
 - **Layer.** The CDN, WAF or gateway. A flood rejected in the app still costs
   a connection, request parsing and a worker for each rejection, so the app
@@ -81,7 +81,7 @@ The designs below fix the direction. The step files have the full text.
 - **Shared IPs.** An office, a university or a mobile carrier puts many users
   behind one IPv4 address, so the IP limit is set high enough for a shared
   address and requests with a verified identity are not counted against it.
-  The per-identity limit (P2) is the strict one.
+  The per-identity limit (`identity-limit-one-server`) is the strict one.
 - **IPv6.** One subscriber controls a whole /64, so IPv6 addresses are
   grouped by /64.
 - **Algorithm.** Whatever the edge provides, usually a fixed window or a
@@ -93,7 +93,7 @@ The designs below fix the direction. The step files have the full text.
 - **Limit of the step.** An IP limit stops one noisy source. It does not stop
   an attacker with many IPs (coverage map: `distributed-sources`).
 
-### 3.2 P2 `identity-limit-one-server`
+### 3.2 `identity-limit-one-server`
 
 - **Key.** The verified identity, never a raw header value. A limiter keyed on
   an unverified `x-api-key` header gives a fresh bucket to every random value.
@@ -108,13 +108,13 @@ The designs below fix the direction. The step files have the full text.
 - **Algorithm.** Token bucket: capacity for bursts, a refill rate, and a cost
   per request so that heavy routes cost more.
 - **Store.** A Redis on the same server is enough at this step. Its script is
-  the one P3 hardens.
+  the one `distributed-limit` hardens.
 - **Limits.** From the plan, read from config or the database, never literals
   in route code.
 - **Response.** 429 with `Retry-After` and the rate limit headers (see common
   checks).
 
-### 3.3 P3 `distributed-limit`
+### 3.3 `distributed-limit`
 
 - **Clock.** The script reads Redis `TIME`. Instance clocks drift. Elapsed
   time has a floor of zero, because the clock can step back after a failover
@@ -145,7 +145,7 @@ The designs below fix the direction. The step files have the full text.
   logs, never in a metric label, because one label value per caller exhausts
   the metrics system.
 
-### 3.4 P4 `quota-ledger`
+### 3.4 `quota-ledger`
 
 Rate limit and quota are two systems. The rate limiter protects the server,
 keeps approximate state that may be lost, and lives in Redis. The quota
@@ -179,15 +179,15 @@ Postgres.
   | Ledger unavailable | Reject (or admit under a small per-instance allowance) | Admit and record the charge later |
   | Also needed | A clear upgrade path in the error | Threshold events at 80% and 100%, a billing rule for overage, and a hard ceiling (default twice the quota) so a runaway client cannot spend without bound |
 
-- **Order with P2 and P3.** The rate limit runs first because it is cheap and
+- **Order with `identity-limit-one-server` and `distributed-limit`.** The rate limit runs first because it is cheap and
   rejects most excess traffic before a database write.
 - **Scale limit.** Every charge writes one row per tenant. A tenant with
   hundreds of charges per second needs allowance leases (`hot-key`).
 
-### 3.5 P5 `llm-token-budget`
+### 3.5 `llm-token-budget`
 
 - **Two limits.** Tokens per minute in Redis (protects the upstream and the
-  spend rate) and tokens per period in the P4 ledger (the customer's
+  spend rate) and tokens per period in the `quota-ledger` ledger (the customer's
   allowance, hard or soft).
 - **Cost after the fact.** A request is admitted when the balance is above
   zero. The input token estimate is charged before the call and the actual
@@ -207,7 +207,7 @@ Postgres.
 
 ## 4. Common checks
 
-`common-checks.md` has the checks that apply to every step, numbered `C1`
+`common-checks.md` has the checks that apply to every step, numbered `common-1`
 onward:
 
 1. **Log-only rollout.** A new limit first runs in a mode that records what it
@@ -255,20 +255,20 @@ version, so a later run can tell what has changed.
 
 | # | Question | Leads to |
 |---|---|---|
-| Q1 | What is being protected? (several allowed) | Server from floods: P1. Fairness between callers: P2, P3. A paid allowance: P4. Upstream spend or LLM use: P5. Credentials, heavy routes, outbound calls and the rest: the matching listed entry. |
-| Q2 | Who is the caller? | Anonymous: P1 only. API key or account: P2. Organization with many users: `org-and-user-hierarchy`. |
-| Q3 | What window does the limit have, and is it hard or soft? | Seconds to minutes: rate limit. Day or month: P4, with the hard or soft column of its table. |
-| Q4 | Is a request's cost fixed, weighted per route, or known only afterward? | Fixed: cost 1. Weighted: P2 cost. Afterward: P5. |
-| Q5 | Where does the code run? (one server and its worker count, several instances, serverless or edge functions, Kubernetes, more than one region) | One server: P2. Several instances: P3. The others: P3 plus `serverless-functions`, `kubernetes` or `multi-region`. |
-| Q6 | What already exists? (CDN or WAF, gateway, Redis, Postgres) | Where P1 runs, and which stores are available. |
-| Q7 | Which is worse on this route: rejecting a good request, or admitting one over the limit? | The store outage behavior in P3, per route. |
+| Q1 | What is being protected? (several allowed) | Server from floods: `ip-limit-at-the-edge`. Fairness between callers: `identity-limit-one-server`, `distributed-limit`. A paid allowance: `quota-ledger`. Upstream spend or LLM use: `llm-token-budget`. Credentials, heavy routes, outbound calls and the rest: the matching listed entry. |
+| Q2 | Who is the caller? | Anonymous: `ip-limit-at-the-edge` only. API key or account: `identity-limit-one-server`. Organization with many users: `org-and-user-hierarchy`. |
+| Q3 | What window does the limit have, and is it hard or soft? | Seconds to minutes: rate limit. Day or month: `quota-ledger`, with the hard or soft column of its table. |
+| Q4 | Is a request's cost fixed, weighted per route, or known only afterward? | Fixed: cost 1. Weighted: `identity-limit-one-server` cost. Afterward: `llm-token-budget`. |
+| Q5 | Where does the code run? (one server and its worker count, several instances, serverless or edge functions, Kubernetes, more than one region) | One server: `identity-limit-one-server`. Several instances: `distributed-limit`. The others: `distributed-limit` plus `serverless-functions`, `kubernetes` or `multi-region`. |
+| Q6 | What already exists? (CDN or WAF, gateway, Redis, Postgres) | Where `ip-limit-at-the-edge` runs, and which stores are available. |
+| Q7 | Which is worse on this route: rejecting a good request, or admitting one over the limit? | The store outage behavior in `distributed-limit`, per route. |
 | Q8 | How many active callers, what peak request rate, and what share comes from the largest caller? | The row of the coverage map's scale table, and `hot-key` when one caller dominates. |
 
 ## 6. Algorithms and vectors
 
 An algorithm is implemented only where a step uses it: token bucket in Python,
 Lua and TypeScript; token bucket with debt in Python, Lua and TypeScript;
-fixed window and sliding window counter in TypeScript only, for the P1 scenes.
+fixed window and sliding window counter in TypeScript only, for the `ip-limit-at-the-edge` scenes.
 
 All implementations use integer arithmetic so that Python, Lua and TypeScript
 agree exactly: time in whole milliseconds, tokens in thousandths of a token,
@@ -321,12 +321,12 @@ reads Redis `TIME` ([ADR 0002](docs/adr/0002-shared-test-vectors.md)).
 
   | Scene | Step | Shows |
   |---|---|---|
-  | `window-edge` | P1 | A fixed window admitting twice its limit across a boundary, beside a sliding window counter |
-  | `shared-ip` | P1 | Forty office users and one abuser behind one IP under a per-IP limit, then with verified identities counted separately |
-  | `multi-worker` | P2 | Four workers with private buckets beside four workers sharing one |
-  | `store-outage` | P3 | The same traffic through a store outage under open, closed and local fallback |
-  | `rate-vs-quota` | P4 | One month of traffic against a rate limiter lane and a quota meter, hard and soft |
-  | `unknown-cost` | P5 | Requests whose cost appears when they finish, the balance going below zero, and the overshoot bound |
+  | `window-edge` | `ip-limit-at-the-edge` | A fixed window admitting twice its limit across a boundary, beside a sliding window counter |
+  | `shared-ip` | `ip-limit-at-the-edge` | Forty office users and one abuser behind one IP under a per-IP limit, then with verified identities counted separately |
+  | `multi-worker` | `identity-limit-one-server` | Four workers with private buckets beside four workers sharing one |
+  | `store-outage` | `distributed-limit` | The same traffic through a store outage under open, closed and local fallback |
+  | `rate-vs-quota` | `quota-ledger` | One month of traffic against a rate limiter lane and a quota meter, hard and soft |
+  | `unknown-cost` | `llm-token-budget` | Requests whose cost appears when they finish, the balance going below zero, and the overshoot bound |
 
 - **Controls.** Traffic pattern, limit, burst, seed, play, pause and scrub.
   Each scene has its own URL.
@@ -338,7 +338,7 @@ reads Redis `TIME` ([ADR 0002](docs/adr/0002-shared-test-vectors.md)).
 - **Stack.** Python 3.13 or later with uv, FastAPI, the `redis` asyncio
   client, `psycopg`, pytest. Each dependency is vetted when it is added.
 - **Compose services.** `edge` (nginx), `api` (uvicorn, configurable worker
-  count), `api2` (a second service for P3's shared limit), `redis`,
+  count), `api2` (a second service for the `distributed-limit` step's shared limit), `redis`,
   `postgres`, `fake-llm`.
 - **Package `ratelimit_ref`** (absolute imports): `algorithms/` (pure
   functions), `client_ip.py`, `identity.py` (key verification and plan
@@ -350,11 +350,11 @@ reads Redis `TIME` ([ADR 0002](docs/adr/0002-shared-test-vectors.md)).
 
   | Route | Step | Limits applied |
   |---|---|---|
-  | `GET /public/ping` | P1 | nginx per IP |
-  | `GET /api/items` | P2, P3 | Pre-auth IP check, per-key token bucket |
-  | `POST /api/reports` | P2 | Per-key token bucket at cost 10 |
-  | `POST /api/metered` | P4 | Token bucket, then the ledger charge |
-  | `POST /api/chat` | P5 | Tokens per minute, then the ledger |
+  | `GET /public/ping` | `ip-limit-at-the-edge` | nginx per IP |
+  | `GET /api/items` | `identity-limit-one-server`, `distributed-limit` | Pre-auth IP check, per-key token bucket |
+  | `POST /api/reports` | `identity-limit-one-server` | Per-key token bucket at cost 10 |
+  | `POST /api/metered` | `quota-ledger` | Token bucket, then the ledger charge |
+  | `POST /api/chat` | `llm-token-budget` | Tokens per minute, then the ledger |
 
 - **Trap fixtures.** `reference/traps/` has one small, runnable wrong version
   per trap (for example the bucket keyed on the raw header, the in-process
@@ -378,7 +378,7 @@ reads Redis `TIME` ([ADR 0002](docs/adr/0002-shared-test-vectors.md)).
 | Store outage | Three behaviors, chosen per route | Open or closed, set globally | Most routes need neither extreme. |
 | Quota charge | Charge first, refund on failure, idempotency key | Reserve, then commit | No reservation table or cleanup job; the cost is one known failure case. |
 | Unknown cost | Charge after, balance may go negative | Reserve an estimate | Reserving `max_tokens` blocks callers who would have fit. |
-| Local edge | nginx in Compose | No runnable edge | P1's claim about app CPU has to be measured. |
+| Local edge | nginx in Compose | No runnable edge | the `ip-limit-at-the-edge` step's claim about app CPU has to be measured. |
 
 ## 10. Situations not built
 

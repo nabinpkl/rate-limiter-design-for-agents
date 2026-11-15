@@ -24,11 +24,11 @@ step keeps the must-haves of the steps before it.
 
 | Step | Situation | What the step settles |
 |---|---|---|
-| P1 `ip-limit-at-the-edge` | One API, anonymous or mixed traffic, floods and bursts | The edge rejects by IP before the app runs. Why the app should not do this work. Shared IPs (office NAT, mobile carriers), IPv6, forwarded headers, direct access to the origin. |
-| P2 `identity-limit-one-server` | Callers have API keys or accounts. One server, several workers or threads. | The key comes from a verified identity. Counting is atomic and shared by every worker. Plan tiers and weighted cost. |
-| P3 `distributed-limit` | Several instances, or several APIs that share limits | The store is a network dependency: one clock, timeouts, behavior when the store is down, eviction, several limits on one request. |
-| P4 `quota-ledger` | An allowance per billing period that customers pay for | Rate limit and quota as two systems. A durable ledger. Hard and soft quotas and how each changes the design. |
-| P5 `llm-token-budget` | Requests whose cost is known only after the response | Charging after the fact, the bound on overshoot, streamed responses that end early. Token rate plus token quota. |
+| `ip-limit-at-the-edge` | One API, anonymous or mixed traffic, floods and bursts | The edge rejects by IP before the app runs. Why the app should not do this work. Shared IPs (office NAT, mobile carriers), IPv6, forwarded headers, direct access to the origin. |
+| `identity-limit-one-server` | Callers have API keys or accounts. One server, several workers or threads. | The key comes from a verified identity. Counting is atomic and shared by every worker. Plan tiers and weighted cost. |
+| `distributed-limit` | Several instances, or several APIs that share limits | The store is a network dependency: one clock, timeouts, behavior when the store is down, eviction, several limits on one request. |
+| `quota-ledger` | An allowance per billing period that customers pay for | Rate limit and quota as two systems. A durable ledger. Hard and soft quotas and how each changes the design. |
+| `llm-token-budget` | Requests whose cost is known only after the response | Charging after the fact, the bound on overshoot, streamed responses that end early. Token rate plus token quota. |
 
 Checks that apply to every step (rollout in log-only mode, choosing the
 numbers, response format, metrics, exemptions) are in `common-checks.md`.
@@ -51,7 +51,7 @@ candidates to build.
   unknown accounts. One password tried across many accounts from many IPs
   passes every per-key limit and needs an alert on the total failed-login
   rate. When the store is down, use the local fallback, not fail closed.
-- **Reuse:** P1 client IP rules, P3 store rules, the common checks.
+- **Reuse:** `ip-limit-at-the-edge` client IP rules, `distributed-limit` store rules, the common checks.
 
 ### `expensive-endpoints`
 - **When:** a route does heavy work per request (exports, reports, large
@@ -60,7 +60,7 @@ candidates to build.
   10 requests per minute still allows 10 running at once. Slots are leases
   that expire and are renewed while a long job runs. Cost is weighted per
   route. Moving the work to a queue is often the better design.
-- **Reuse:** P2 weighted cost, P3 store rules.
+- **Reuse:** `identity-limit-one-server` weighted cost, `distributed-limit` store rules.
 
 ### `outbound-third-party`
 - **When:** our code calls a provider that enforces its own limit.
@@ -72,7 +72,7 @@ candidates to build.
   use the same provider account. Interactive calls and background jobs get
   separate shares. Retries back off with jitter. GCRA or a leaky bucket queue
   fits better than a token bucket.
-- **Reuse:** P3 store rules.
+- **Reuse:** `distributed-limit` store rules.
 
 ### `org-and-user-hierarchy`
 - **When:** an organization has many users or keys and both levels have
@@ -80,14 +80,14 @@ candidates to build.
 - **Changes:** two limits per request, checked in one atomic step so a
   rejection by one does not consume from the other. One user can use the whole
   organization's limit unless users have a share.
-- **Reuse:** P3 rule for several limits on one request.
+- **Reuse:** `distributed-limit` rule for several limits on one request.
 
 ### `costly-actions`
 - **When:** a request sends email or SMS, creates an account, or creates a
   billable resource.
 - **Changes:** limits are per actor and per target (the recipient), usually
   per day. Signup is limited per IP and per email domain.
-- **Reuse:** P1 client IP rules, P4 for daily allowances.
+- **Reuse:** `ip-limit-at-the-edge` client IP rules, `quota-ledger` for daily allowances.
 
 ### `per-resource-hot-target`
 - **When:** many callers request one resource at once (a celebrity's profile,
@@ -108,19 +108,19 @@ candidates to build.
 - **Changes:** a per-request limit sees one request. Needed instead: a limit
   on open connections per caller, on messages per connection, and on
   connection attempts.
-- **Reuse:** P2 identity rules.
+- **Reuse:** `identity-limit-one-server` identity rules.
 
 ### `batch-and-graphql`
 - **When:** one HTTP request carries many operations.
 - **Changes:** cost is the number of operations or the query's computed
   complexity, known before execution. Batch size has a cap.
-- **Reuse:** P2 weighted cost.
+- **Reuse:** `identity-limit-one-server` weighted cost.
 
 ### `uploads-and-bandwidth`
 - **When:** the scarce thing is bytes, not requests.
 - **Changes:** body size is capped at the edge and rejected before the body is
   read. Allowances are in bytes per period.
-- **Reuse:** P4 for byte allowances.
+- **Reuse:** `quota-ledger` for byte allowances.
 
 ### `inbound-webhooks`
 - **When:** a provider calls our endpoint.
@@ -133,20 +133,20 @@ candidates to build.
   dataset.
 - **Changes:** rate limits do not stop slow scraping. Daily caps on distinct
   records and on pagination depth help; the rest is bot detection.
-- **Reuse:** P4 for daily caps.
+- **Reuse:** `quota-ledger` for daily caps.
 
 ### `global-spend-cap`
 - **When:** an upstream cost (LLM, SMS) must stay under one total budget.
 - **Changes:** per-caller limits can add up to more than the budget. One
   global counter, an alert, and a switch that stops the spending.
-- **Reuse:** P5 settlement, P4 ledger.
+- **Reuse:** `llm-token-budget` settlement, `quota-ledger` ledger.
 
 ### `internal-service-calls`
 - **When:** services call each other.
 - **Changes:** the key is the calling service. The original caller's identity
   is passed along so its limit applies once, at the entry. Retries between
   services need a retry budget, or one failure multiplies load.
-- **Reuse:** P3.
+- **Reuse:** `distributed-limit`.
 
 ### `background-jobs`
 - **When:** tenants enqueue work that shared workers process.
@@ -158,28 +158,28 @@ candidates to build.
 
 ### `distributed-sources`
 - **When:** an attacker has many IPs (botnet, residential proxies).
-- **Changes:** each IP stays under the P1 limit. An IP limit only stops a
+- **Changes:** each IP stays under the `ip-limit-at-the-edge` limit. An IP limit only stops a
   single noisy source; the rest needs the edge's bot and WAF rules.
-- **Reuse:** P1 as the first layer only.
+- **Reuse:** `ip-limit-at-the-edge` as the first layer only.
 
 ### `multi-account-evasion`
 - **When:** free-tier callers create many accounts to multiply an allowance.
 - **Changes:** a limiter cannot solve this. Limit signup (see
   `costly-actions`) and tie the allowance to something verified, such as a
   payment method or phone number.
-- **Reuse:** P4 ledger, keyed by the verified thing.
+- **Reuse:** `quota-ledger` ledger, keyed by the verified thing.
 
 ### `leaked-or-shared-keys`
 - **When:** one API key is used from many places.
 - **Changes:** the per-key limit bounds the damage. Add an alert on distinct
   IPs per key, and key rotation.
-- **Reuse:** P2.
+- **Reuse:** `identity-limit-one-server`.
 
 ### `ip-address-privacy`
 - **When:** IP addresses are personal data under the law that applies.
 - **Changes:** short expiry on IP keys, no raw IPs in long-lived logs or
   metric labels.
-- **Reuse:** P1.
+- **Reuse:** `ip-limit-at-the-edge`.
 
 ## 4. Listed: runtime and topology
 
@@ -191,27 +191,27 @@ candidates to build.
   from the first request. Opening a connection per invocation can exhaust
   Redis, so use a Redis reached over HTTP or a connection pooler, and budget
   the added latency per check. The local fallback for a store outage does not
-  exist. Use the platform's firewall or edge middleware for P1. The
+  exist. Use the platform's firewall or edge middleware for `ip-limit-at-the-edge`. The
   platform's own concurrency cap is also a limit and should be set
   deliberately.
-- **Reuse:** all of P3 except the local fallback; P4 and P5 unchanged.
+- **Reuse:** all of `distributed-limit` except the local fallback; `quota-ledger` and `llm-token-budget` unchanged.
 
 ### `kubernetes`
 - **When:** the API runs as pods behind a gateway.
 - **Changes:** nothing in the algorithms. Autoscaling changes the pod count,
-  so any limit kept per pod grows with it (the P2 trap at a larger size).
+  so any limit kept per pod grows with it (the `identity-limit-one-server` trap at a larger size).
   Autoscaling does not replace a limiter: it adds capacity for an abusive
-  caller instead of blocking it. A Gateway API implementation can carry P1
+  caller instead of blocking it. A Gateway API implementation can carry `ip-limit-at-the-edge`
   and per-route caps; ingress-nginx was retired in March 2026. Health probes
   are exempt.
-- **Reuse:** P1 to P3 unchanged.
+- **Reuse:** `ip-limit-at-the-edge`, `identity-limit-one-server` and `distributed-limit` unchanged.
 
 ### `shared-rate-limit-service`
 - **When:** many services need one policy.
 - **Changes:** the limiter becomes its own service that the gateway calls
   (the Envoy rate limit service pattern). It adds a network hop and a new
   dependency for every request.
-- **Reuse:** P3 store rules inside that service.
+- **Reuse:** `distributed-limit` store rules inside that service.
 
 ### `multi-region`
 - **When:** the API serves from more than one region.
@@ -220,14 +220,14 @@ candidates to build.
   limit, or regions count locally and sync asynchronously with a stated
   overshoot. The quota ledger has one home region, or allowances are split
   per region.
-- **Reuse:** P3 within each region.
+- **Reuse:** `distributed-limit` within each region.
 
 ### `redis-cluster`
 - **When:** one Redis is no longer enough.
 - **Changes:** keys are sharded. A script that touches several keys needs
   them in one slot (a hash tag), and a hash tag on the tenant puts all of a
   large tenant's keys on one shard.
-- **Reuse:** P3.
+- **Reuse:** `distributed-limit`.
 
 ### `other-language-stacks`
 - **When:** the target app is not Python.
@@ -241,9 +241,9 @@ How the number of callers changes the design:
 
 | Active callers | Peak requests | Design that holds |
 |---|---|---|
-| Tens to hundreds | Tens per second | P2: one server, one local Redis |
-| Thousands | Hundreds to low thousands per second | P3: one Redis with a replica |
-| Hundreds of thousands and up | Tens of thousands per second and up | P3 plus `many-keys`, `high-request-rate`, `hot-key` |
+| Tens to hundreds | Tens per second | `identity-limit-one-server`: one server, one local Redis |
+| Thousands | Hundreds to low thousands per second | `distributed-limit`: one Redis with a replica |
+| Hundreds of thousands and up | Tens of thousands per second and up | `distributed-limit` plus `many-keys`, `high-request-rate`, `hot-key` |
 
 ### `many-keys`
 - **When:** active callers number in the hundreds of thousands or more.
@@ -251,13 +251,13 @@ How the number of callers changes the design:
   per key. Expiry bounds it. State is created only after identity is
   verified, so an attacker cannot create keys. The sliding window log is
   ruled out.
-- **Reuse:** P3.
+- **Reuse:** `distributed-limit`.
 
 ### `high-request-rate`
 - **When:** limiter calls approach what one Redis can serve.
 - **Changes:** measure first. Then local token leases (see `hot-key`), then
   `redis-cluster`.
-- **Reuse:** P3.
+- **Reuse:** `distributed-limit`.
 
 ### `hot-key`
 - **When:** one caller is a large share of all traffic (a celebrity
@@ -267,7 +267,7 @@ How the number of callers changes the design:
   instances times batch size. For quotas the same caller is one hot ledger
   row: lease chunks of the allowance from the ledger. A caller of this size usually
   gets its own negotiated limits.
-- **Reuse:** P3, P4.
+- **Reuse:** `distributed-limit`, `quota-ledger`.
 
 ### `noisy-tenant-fairness`
 - **When:** the limits of all callers add up to more than the system's
@@ -275,7 +275,7 @@ How the number of callers changes the design:
 - **Changes:** a large caller inside its limit can still starve the rest. A
   capacity-based global limit with fair shares is needed on top of per-caller
   limits.
-- **Reuse:** P3; see `load-shedding`.
+- **Reuse:** `distributed-limit`; see `load-shedding`.
 
 ### `synchronized-retries`
 - **When:** many clients are rejected together and retry together.
@@ -290,20 +290,20 @@ How the number of callers changes the design:
 - **When:** sales or support change limits per customer.
 - **Changes:** overrides live in a database table with an expiry and an
   owner. The plan cache's lifetime is the delay before a change applies.
-- **Reuse:** P2 plan lookup.
+- **Reuse:** `identity-limit-one-server` plan lookup.
 
 ### `algorithm-migration`
 - **When:** the algorithm or the script changes its stored state.
 - **Changes:** put a version in the key prefix. Old keys expire; counts reset
   once at the switch.
-- **Reuse:** P3.
+- **Reuse:** `distributed-limit`.
 
 ### `customer-visibility`
 - **When:** customers ask how much they have used.
 - **Changes:** a usage endpoint or dashboard that reads the ledger, and
   published documentation of the limits. The built steps provide headers and
   the 429 body only.
-- **Reuse:** P4 ledger.
+- **Reuse:** `quota-ledger` ledger.
 
 ### `support-tooling`
 - **When:** someone asks why a request was limited.
@@ -317,15 +317,15 @@ How the number of callers changes the design:
   unused allowance carried over, one-off grants and top-ups, prepaid credit
   balances that never reset, a job that reconciles the counter with the usage
   events, and delivery of threshold notifications.
-- **Reuse:** P4 ledger tables.
+- **Reuse:** `quota-ledger` ledger tables.
 
 ### `reservation-for-unknown-cost`
-- **When:** P5's overshoot bound is too loose, for example one request can
+- **When:** the `llm-token-budget` step's overshoot bound is too loose, for example one request can
   cost a large share of the allowance.
 - **Changes:** reserve an estimate before the call and settle after. Needs
   reservation rows with an expiry and a cleanup job, and over-reserving
   blocks callers who would have fit.
-- **Reuse:** P5.
+- **Reuse:** `llm-token-budget`.
 
 ### `tests-in-the-target-app`
 - **When:** the target app's test suite runs against the limiter.
@@ -340,9 +340,9 @@ How the number of callers changes the design:
 
 ## 7. Listed: algorithms
 
-Built: token bucket (P2, P3), token bucket with debt (P5), fixed window and
-sliding window counter (P1's visual scene; these are what edge products use),
-and the ledger counter (P4).
+Built: token bucket (`identity-limit-one-server`, `distributed-limit`), token bucket with debt (`llm-token-budget`), fixed window and
+sliding window counter (the `ip-limit-at-the-edge` step's visual scene; these are what edge products use),
+and the ledger counter (`quota-ledger`).
 
 | Algorithm | When it fits | Why it is not built |
 |---|---|---|
@@ -357,7 +357,7 @@ and the ledger counter (P4).
 | Topic | Whose problem it is |
 |---|---|
 | Network-layer DDoS (L3 and L4) | The CDN or cloud provider |
-| Bot detection, CAPTCHA, device fingerprinting | A bot management product; P1 and `login-otp-reset` say where it connects |
-| Invoicing and payment | A billing system that reads the P4 ledger |
+| Bot detection, CAPTCHA, device fingerprinting | A bot management product; `ip-limit-at-the-edge` and `login-otp-reset` say where it connects |
+| Invoicing and payment | A billing system that reads the `quota-ledger` ledger |
 | An exact global limit across regions | Rejected: see `multi-region` |
 | Authentication | Assumed to exist; the kit starts from a verified identity |

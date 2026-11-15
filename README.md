@@ -49,11 +49,11 @@ Most rate limiting mistakes come from treating three different problems as one.
 
 | Step | Situation |
 |---|---|
-| P1 `ip-limit-at-the-edge` | One API. The edge rejects floods by IP before the app runs. Shared office and carrier IPs, IPv6, forwarded headers, direct access to the origin. |
-| P2 `identity-limit-one-server` | Limits per API key or account on one server with several workers or threads. |
-| P3 `distributed-limit` | Several instances or several APIs sharing limits through Redis, and what happens when Redis is slow or down. |
-| P4 `quota-ledger` | Rate limit against quota. A durable ledger, with hard and soft quotas. |
-| P5 `llm-token-budget` | Requests whose cost is known only after the response. |
+| `ip-limit-at-the-edge` | One API. The edge rejects floods by IP before the app runs. Shared office and carrier IPs, IPv6, forwarded headers, direct access to the origin. |
+| `identity-limit-one-server` | Limits per API key or account on one server with several workers or threads. |
+| `distributed-limit` | Several instances or several APIs sharing limits through Redis, and what happens when Redis is slow or down. |
+| `quota-ledger` | Rate limit against quota. A durable ledger, with hard and soft quotas. |
+| `llm-token-budget` | Requests whose cost is known only after the response. |
 
 ## Situations listed but not built
 
@@ -67,7 +67,7 @@ regions, one very large caller, one very popular resource, and load shedding.
 ```
 intake questions   ->  path steps and        ->  blueprint            ->  audit
 what is protected,     listed situations         key, layer,              each must-have:
-who calls, window,     P2 + P4, plus             algorithm, store,        met, missed,
+who calls, window,     `identity-limit-one-server` + `quota-ledger`, plus             algorithm, store,        met, missed,
 cost, runtime,         "login is listed,         outage behavior,         not applicable,
 scale                  not built"                response, metrics        cannot verify
 ```

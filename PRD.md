@@ -55,11 +55,11 @@ about the rest leaves an agent guessing whether its situation is covered.
 
 | Step | Situation |
 |---|---|
-| P1 `ip-limit-at-the-edge` | One API. The edge rejects floods by IP. Why the app should not, and the problems with IPs: shared addresses, IPv6, forwarded headers, direct access to the origin. |
-| P2 `identity-limit-one-server` | Limits per API key or account on one server. Verified identity, atomic counting across workers and threads, plan tiers, weighted cost. |
-| P3 `distributed-limit` | Several instances or several APIs. Redis as a dependency: one clock, timeouts, store outages, eviction, several limits on one request. |
-| P4 `quota-ledger` | Rate limit against quota. A durable ledger, hard and soft quotas, retries charged once. |
-| P5 `llm-token-budget` | Cost known only after the response. Token rate and token quota, the overshoot bound, streams. |
+| `ip-limit-at-the-edge` | One API. The edge rejects floods by IP. Why the app should not, and the problems with IPs: shared addresses, IPv6, forwarded headers, direct access to the origin. |
+| `identity-limit-one-server` | Limits per API key or account on one server. Verified identity, atomic counting across workers and threads, plan tiers, weighted cost. |
+| `distributed-limit` | Several instances or several APIs. Redis as a dependency: one clock, timeouts, store outages, eviction, several limits on one request. |
+| `quota-ledger` | Rate limit against quota. A durable ledger, hard and soft quotas, retries charged once. |
+| `llm-token-budget` | Cost known only after the response. Token rate and token quota, the overshoot bound, streams. |
 
 Each step delivers six pieces: the step file with numbered must-haves, test
 vectors for any new algorithm, reference code, a measured run, a scene on the
