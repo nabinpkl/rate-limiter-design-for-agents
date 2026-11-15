@@ -1,0 +1,97 @@
+{
+  "algorithm": "token-bucket",
+  "units": "Times in whole milliseconds. remaining_milli is thousandths of a token, rounded down. retry_after_ms is rounded up. A bucket starts full at the time of its first operation.",
+  "cases": [
+    {
+      "name": "burst then refill, with a clock that steps back",
+      "config": { "capacity": 5, "refill_tokens": 1, "period_ms": 1000 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "cost": 5,
+          "expect": { "allowed": true, "remaining_milli": 0, "retry_after_ms": 0 } },
+        { "t_ms": 400, "op": "take", "cost": 1,
+          "expect": { "allowed": false, "remaining_milli": 400, "retry_after_ms": 600 } },
+        { "t_ms": 200, "op": "take", "cost": 1,
+          "expect": { "allowed": false, "remaining_milli": 400, "retry_after_ms": 600 } },
+        { "t_ms": 1000, "op": "take", "cost": 1,
+          "expect": { "allowed": true, "remaining_milli": 0, "retry_after_ms": 0 } }
+      ]
+    },
+    {
+      "name": "refill stops at capacity",
+      "config": { "capacity": 2, "refill_tokens": 1, "period_ms": 1000 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "cost": 1,
+          "expect": { "allowed": true, "remaining_milli": 1000, "retry_after_ms": 0 } },
+        { "t_ms": 60000, "op": "take", "cost": 1,
+          "expect": { "allowed": true, "remaining_milli": 1000, "retry_after_ms": 0 } }
+      ]
+    },
+    {
+      "name": "slow refill under frequent calls loses no remainder",
+      "config": { "capacity": 1, "refill_tokens": 1, "period_ms": 3000 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "cost": 1,
+          "expect": { "allowed": true, "remaining_milli": 0, "retry_after_ms": 0 } },
+        { "t_ms": 2, "op": "take", "cost": 1,
+          "expect": { "allowed": false, "remaining_milli": 0, "retry_after_ms": 2998 } },
+        { "t_ms": 4, "op": "take", "cost": 1,
+          "expect": { "allowed": false, "remaining_milli": 1, "retry_after_ms": 2996 } },
+        { "t_ms": 1500, "op": "take", "cost": 1,
+          "expect": { "allowed": false, "remaining_milli": 500, "retry_after_ms": 1500 } },
+        { "t_ms": 2999, "op": "take", "cost": 1,
+          "expect": { "allowed": false, "remaining_milli": 999, "retry_after_ms": 1 } },
+        { "t_ms": 3000, "op": "take", "cost": 1,
+          "expect": { "allowed": true, "remaining_milli": 0, "retry_after_ms": 0 } }
+      ]
+    },
+    {
+      "name": "weighted cost",
+      "config": { "capacity": 10, "refill_tokens": 10, "period_ms": 1000 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "cost": 10,
+          "expect": { "allowed": true, "remaining_milli": 0, "retry_after_ms": 0 } },
+        { "t_ms": 500, "op": "take", "cost": 3,
+          "expect": { "allowed": true, "remaining_milli": 2000, "retry_after_ms": 0 } },
+        { "t_ms": 500, "op": "take", "cost": 3,
+          "expect": { "allowed": false, "remaining_milli": 2000, "retry_after_ms": 100 } }
+      ]
+    },
+    {
+      "name": "several takes in the same millisecond",
+      "config": { "capacity": 3, "refill_tokens": 1, "period_ms": 1000 },
+      "ops": [
+        { "t_ms": 7, "op": "take", "cost": 1,
+          "expect": { "allowed": true, "remaining_milli": 2000, "retry_after_ms": 0 } },
+        { "t_ms": 7, "op": "take", "cost": 1,
+          "expect": { "allowed": true, "remaining_milli": 1000, "retry_after_ms": 0 } },
+        { "t_ms": 7, "op": "take", "cost": 1,
+          "expect": { "allowed": true, "remaining_milli": 0, "retry_after_ms": 0 } },
+        { "t_ms": 7, "op": "take", "cost": 1,
+          "expect": { "allowed": false, "remaining_milli": 0, "retry_after_ms": 1000 } }
+      ]
+    },
+    {
+      "name": "cost above capacity is an error, not a rejection",
+      "config": { "capacity": 5, "refill_tokens": 1, "period_ms": 1000 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "cost": 6,
+          "expect": { "error": "cost_exceeds_capacity" } }
+      ]
+    },
+    {
+      "name": "limit too large for exact arithmetic is refused at configuration",
+      "config": { "capacity": 100000000, "refill_tokens": 100000000, "period_ms": 86400000 },
+      "expect_config_error": "exceeds_safe_integer_range"
+    },
+    {
+      "name": "largest limit inside the safe range is accepted",
+      "config": { "capacity": 1000000, "refill_tokens": 1000000, "period_ms": 9000000 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "cost": 1000000,
+          "expect": { "allowed": true, "remaining_milli": 0, "retry_after_ms": 0 } },
+        { "t_ms": 9000000, "op": "take", "cost": 1,
+          "expect": { "allowed": true, "remaining_milli": 999999000, "retry_after_ms": 0 } }
+      ]
+    }
+  ]
+}

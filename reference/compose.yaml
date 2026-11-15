@@ -1,0 +1,51 @@
+# Local stack for the reference implementation.
+# Only the edge publishes a port. The api sits on the internal `origin` network,
+# so a caller cannot reach it except through the edge
+# (ip-limit-at-the-edge/origin-accepts-edge-only).
+name: ratelimit-ref
+
+services:
+  edge:
+    image: nginx:1.31.8-alpine
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/client_keys.js:/etc/nginx/njs/client_keys.js:ro
+    ports:
+      - "8080:8080"
+    networks: [public, origin]
+    depends_on:
+      api:
+        condition: service_healthy
+    cpus: 1.0
+
+  api:
+    build: .
+    command: ["uvicorn", "ratelimit_ref.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--workers", "${API_WORKERS:-1}", "--no-access-log"]
+    environment:
+      APP_IP_LIMIT_ENABLED: "${APP_IP_LIMIT_ENABLED:-false}"
+    networks: [origin]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    cpus: 1.0
+
+  # Load generators for the measured runs. Each runs in its own container, so a
+  # flood and a legitimate probe arrive from different client addresses.
+  flood:
+    build: .
+    profiles: [tools]
+    entrypoint: ["python", "-m", "loadtest.http_load"]
+    networks: [public]
+
+  probe:
+    build: .
+    profiles: [tools]
+    entrypoint: ["python", "-m", "loadtest.http_load"]
+    networks: [public]
+
+networks:
+  public: {}
+  origin:
+    internal: true

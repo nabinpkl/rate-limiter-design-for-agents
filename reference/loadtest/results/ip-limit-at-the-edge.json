@@ -1,0 +1,98 @@
+{
+  "settings": {
+    "flood_seconds": 20,
+    "concurrency": 200,
+    "probe_rate": 10
+  },
+  "runs": [
+    {
+      "mode": "baseline",
+      "api_cpu_seconds": 1.24,
+      "edge_cpu_seconds": 0.12,
+      "wall_seconds": 18.0,
+      "api_cpu_share": 0.07,
+      "flood": null,
+      "probe": {
+        "url": "http://edge:8080/public/ping",
+        "duration_s": 14.0,
+        "sent": 140,
+        "statuses": {
+          "200": 140
+        },
+        "latency_ms": {
+          "p50": 3.63,
+          "p95": 8.77,
+          "p99": 23.3
+        }
+      }
+    },
+    {
+      "mode": "edge",
+      "api_cpu_seconds": 1.77,
+      "edge_cpu_seconds": 14.88,
+      "wall_seconds": 21.3,
+      "api_cpu_share": 0.08,
+      "flood": {
+        "url": "http://edge:8080/public/ping",
+        "duration_s": 20.0,
+        "sent": 353634,
+        "statuses": {
+          "429": 353194,
+          "200": 440
+        },
+        "latency_ms": {
+          "p50": 9.71,
+          "p95": 17.69,
+          "p99": 46.54
+        }
+      },
+      "probe": {
+        "url": "http://edge:8080/public/ping",
+        "duration_s": 14.0,
+        "sent": 140,
+        "statuses": {
+          "200": 140
+        },
+        "latency_ms": {
+          "p50": 1.04,
+          "p95": 19.12,
+          "p99": 41.05
+        }
+      }
+    },
+    {
+      "mode": "app",
+      "api_cpu_seconds": 18.18,
+      "edge_cpu_seconds": 11.95,
+      "wall_seconds": 21.3,
+      "api_cpu_share": 0.85,
+      "flood": {
+        "url": "http://edge:8081/public/ping",
+        "duration_s": 20.0,
+        "sent": 393790,
+        "statuses": {
+          "200": 441,
+          "429": 393349
+        },
+        "latency_ms": {
+          "p50": 8.92,
+          "p95": 15.32,
+          "p99": 39.9
+        }
+      },
+      "probe": {
+        "url": "http://edge:8081/public/ping",
+        "duration_s": 14.0,
+        "sent": 140,
+        "statuses": {
+          "200": 140
+        },
+        "latency_ms": {
+          "p50": 3.47,
+          "p95": 105.18,
+          "p99": 149.64
+        }
+      }
+    }
+  ]
+}
