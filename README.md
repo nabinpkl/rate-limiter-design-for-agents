@@ -75,8 +75,11 @@ scale                  not built"                response, metrics        cannot
 ## The skill in another project
 
 Once v0 exists, the skill folder is self-contained: copy or symlink
-`skills/rate-limiter-design/` into a project's `.claude/skills/` or into
-`~/.claude/skills/`, then ask the agent to design or audit rate limiting.
+`skills/rate-limiter-design/` into a project's `.agents/skills/` or
+`.claude/skills/`, or into `~/.claude/skills/`, then ask the agent to design a
+new limiter or audit an existing one. The folder links to nothing in this
+repository; where a prior rests on outside evidence, it links to the primary
+source.
 
 ## Documents
 

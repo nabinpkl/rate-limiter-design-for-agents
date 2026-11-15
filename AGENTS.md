@@ -37,7 +37,13 @@ the same change as the code they run.
 
 - Files in `skills/` are read by agents in other projects that have none of
   this repository's context. Every reference resolves from the skill folder:
-  no "as discussed", no links to chat, no paths outside the folder.
+  no "as discussed", no links to chat, no paths outside the folder. The skill
+  never links to this repository's `docs/` (research, plans, ADRs), the SPEC
+  or the PRD; those are for working on the kit.
+- A prior in a skill file that rests on outside evidence cites the primary
+  source directly (URL and published date, or "no date verifiable"), never
+  `docs/research/`. `docs/research/` holds the full findings for this
+  repository's own use; a prior moves into the skill with its source links.
 - No codes or numbers as names. A step, situation, must-have or check is
   referred to by a slug that says what it is (`quota-ledger`,
   `rejections-not-cached`), never by a code such as "P4" or "common-1". Order is shown by
