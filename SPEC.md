@@ -66,6 +66,13 @@ the coverage map that most often come next.
 
 The designs below fix the direction. The step files have the full text.
 
+Each design ends with its must-haves. A must-have is written in full as
+`<step-slug>/<must-have-slug>`, and the "Met when" column is the condition an
+audit checks. Common checks (section 4) apply to every step and are not
+repeated here. When a step file is written, its must-haves section becomes the
+only home of that list, and the list in this section is replaced by a link to
+the step file.
+
 ### 3.1 `ip-limit-at-the-edge`
 
 - **Layer.** The CDN, WAF or gateway. A flood rejected in the app still costs
@@ -94,6 +101,16 @@ The designs below fix the direction. The step files have the full text.
 - **Limit of the step.** An IP limit stops one noisy source. It does not stop
   an attacker with many IPs (coverage map: `distributed-sources`).
 
+Must-haves:
+
+| Slug | Met when |
+|---|---|
+| `edge-enforces-ip-limit` | The per-IP limit is configured at the CDN, WAF or gateway, not in the app process |
+| `client-ip-from-trusted-hop` | The client IP is the edge's own header or the forwarded-header entry counted from the right by the number of trusted proxies; the leftmost entry is never used |
+| `origin-accepts-edge-only` | The origin rejects traffic that did not come through the edge (edge IP ranges, an authenticated origin pull, or a private network) |
+| `shared-ip-headroom` | The IP limit is sized for a shared address, and requests with a verified identity are not counted against it |
+| `ipv6-grouped-by-64` | IPv6 clients are keyed by their /64 prefix |
+
 ### 3.2 `identity-limit-one-server`
 
 - **Key.** The verified identity, never a raw header value. A limiter keyed on
@@ -114,6 +131,18 @@ The designs below fix the direction. The step files have the full text.
   in route code.
 - **Response.** 429 with `Retry-After` and the rate limit headers (see common
   checks).
+
+Must-haves:
+
+| Slug | Met when |
+|---|---|
+| `key-from-verified-identity` | The limiter key is the identity after verification, never a raw header value |
+| `ip-check-before-auth` | A per-IP check runs before key verification |
+| `cached-key-lookup` | Key to plan lookups go through a short-lived cache, not the database on every request |
+| `failed-lookup-limit` | Failed key verifications are limited per IP |
+| `atomic-shared-count` | Read, decision and write are one atomic step shared by every worker and thread |
+| `cost-per-route` | Each route has a cost, and heavy routes cost more than 1 |
+| `limit-from-plan` | The limit applied is chosen by the caller's plan |
 
 ### 3.3 `distributed-limit`
 
@@ -145,6 +174,21 @@ The designs below fix the direction. The step files have the full text.
 - **Metrics.** Labels are route, plan and outcome. The caller's key goes in
   logs, never in a metric label, because one label value per caller exhausts
   the metrics system.
+
+Must-haves:
+
+| Slug | Met when |
+|---|---|
+| `store-clock` | The script reads the store's clock (Redis `TIME`), not the instance's |
+| `elapsed-floor-zero` | A clock that steps back adds no tokens and removes none |
+| `store-timeout` | The store call has a client timeout, and a timeout is handled as a store outage |
+| `outage-behavior-per-route` | Each route is assigned one of open, closed or local fallback; the local fallback is sized as the limit divided by the expected instance count |
+| `outage-counted` | Every request decided under an outage behavior is counted in a metric |
+| `no-evicting-store` | The limiter's Redis is not shared with a cache that evicts keys under memory pressure |
+| `keys-expire` | Every limiter key expires after its full refill time plus a margin |
+| `all-or-nothing-limits` | Limits in one store are checked and consumed in one call; limits in different stores are checked cheapest first and earlier ones are refunded on a later rejection |
+| `service-scoped-keys` | A limit private to one service has the service name in its key; a shared limit uses a shared prefix |
+| `caller-not-a-metric-label` | No metric has the caller's key as a label value |
 
 ### 3.4 `quota-ledger`
 
@@ -185,6 +229,23 @@ Postgres.
 - **Scale limit.** Every charge writes one row per tenant. A tenant with
   hundreds of charges per second needs allowance leases (`hot-key`).
 
+Must-haves (the "Applies to" column says which quota kind needs each one):
+
+| Slug | Applies to | Met when |
+|---|---|---|
+| `durable-ledger` | Both | Quota state lives in a durable database, not in the rate limiter's store |
+| `event-per-charge` | Both | Every charge and refund writes a usage event with tenant, period, cost, kind and request ID |
+| `idempotent-charge` | Both | A unique index on tenant and idempotency key makes a retried request free |
+| `charge-outside-request-transaction` | Both | The charge commits in its own short transaction, never one held open while the request runs |
+| `refund-on-failure` | Both | A request whose work fails writes a refund event |
+| `period-rule` | Both | The period is calendar month in UTC and a charge belongs to the period it is made in |
+| `quota-read-at-charge-time` | Both | The quota is read when charging, so an upgrade applies at once |
+| `rate-limit-before-quota` | Both | The rate limit runs before the ledger charge |
+| `ledger-outage-behavior` | Both | Each route defines what happens when the ledger is unavailable, per the hard and soft table |
+| `conditional-charge` | Hard | The counter update only succeeds while `used + cost <= quota` |
+| `overage-ceiling` | Soft | A hard ceiling (default twice the quota) stops unbounded overage |
+| `threshold-events` | Soft | Events fire at 80% and 100% of the quota |
+
 ### 3.5 `llm-token-budget`
 
 - **Two limits.** Tokens per minute in Redis (protects the upstream and the
@@ -205,6 +266,20 @@ Postgres.
   the bound is too loose, see `reservation-for-unknown-cost`.
 - **Reference.** A fake upstream in Compose streams tokens and reports usage,
   so the step runs without a provider account.
+
+Must-haves:
+
+| Slug | Met when |
+|---|---|
+| `rate-and-allowance-separate` | Tokens per minute are limited in Redis and tokens per period in the `quota-ledger` ledger |
+| `estimate-before-call` | The input token estimate is charged before the upstream call |
+| `settle-actual-usage` | Actual usage reported by the upstream is settled after the call |
+| `admit-above-zero` | A request is admitted only while the balance is above zero |
+| `max-tokens-cap` | Every upstream call sets the plan's `max_tokens` cap |
+| `concurrency-per-caller` | Requests in flight per caller are limited, and a slot is released when its stream ends |
+| `settle-on-any-end` | Settlement runs on every stream end: completion, error, timeout or client disconnect |
+| `cancel-on-disconnect` | A client disconnect cancels the upstream call |
+| `hard-quota-stops-new-requests` | Under a hard quota, no new request starts once the allowance is used |
 
 ## 4. Common checks
 
