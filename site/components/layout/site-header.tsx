@@ -4,6 +4,7 @@ import { ThemeSwitch } from "@/components/layout/theme-switch";
 
 const links = [
   { href: "/", label: "Path" },
+  { href: "/catalog/algorithms", label: "Algorithms" },
   { href: "/catalog/coverage-map", label: "Coverage map" },
   { href: "/catalog/common-checks", label: "Common checks" },
 ];

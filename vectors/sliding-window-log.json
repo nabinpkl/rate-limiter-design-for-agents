@@ -1,0 +1,37 @@
+{
+  "algorithm": "sliding-window-log",
+  "units": "Times in whole milliseconds. The log holds each admitted request's time and cost. A request at now counts every entry with time > now - window_ms. remaining is limit minus that count after the decision. retry_after_ms is when enough of the oldest entries have left for the request to fit. A rejected request is not logged. A clock that steps back is treated as the time of the newest entry.",
+  "cases": [
+    {
+      "name": "never more than the limit in any window-long span",
+      "config": { "limit": 3, "window_ms": 1000 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "cost": 1, "expect": { "allowed": true, "remaining": 2, "retry_after_ms": 0 } },
+        { "t_ms": 100, "op": "take", "cost": 1, "expect": { "allowed": true, "remaining": 1, "retry_after_ms": 0 } },
+        { "t_ms": 900, "op": "take", "cost": 1, "expect": { "allowed": true, "remaining": 0, "retry_after_ms": 0 } },
+        { "t_ms": 999, "op": "take", "cost": 1, "expect": { "allowed": false, "remaining": 0, "retry_after_ms": 1 } },
+        { "t_ms": 1000, "op": "take", "cost": 1, "expect": { "allowed": true, "remaining": 0, "retry_after_ms": 0 } },
+        { "t_ms": 1050, "op": "take", "cost": 1, "expect": { "allowed": false, "remaining": 0, "retry_after_ms": 50 } },
+        { "t_ms": 1100, "op": "take", "cost": 1, "expect": { "allowed": true, "remaining": 0, "retry_after_ms": 0 } }
+      ]
+    },
+    {
+      "name": "a clock that steps back is treated as the newest entry's time",
+      "config": { "limit": 3, "window_ms": 1000 },
+      "ops": [
+        { "t_ms": 500, "op": "take", "cost": 2, "expect": { "allowed": true, "remaining": 1, "retry_after_ms": 0 } },
+        { "t_ms": 400, "op": "take", "cost": 1, "expect": { "allowed": true, "remaining": 0, "retry_after_ms": 0 } },
+        { "t_ms": 450, "op": "take", "cost": 1, "expect": { "allowed": false, "remaining": 0, "retry_after_ms": 1000 } }
+      ]
+    },
+    {
+      "name": "a cost below 1 or above the limit is an error",
+      "config": { "limit": 3, "window_ms": 1000 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "cost": -1, "expect": { "error": "invalid_cost" } },
+        { "t_ms": 0, "op": "take", "cost": 0, "expect": { "error": "invalid_cost" } },
+        { "t_ms": 0, "op": "take", "cost": 4, "expect": { "error": "cost_exceeds_capacity" } }
+      ]
+    }
+  ]
+}

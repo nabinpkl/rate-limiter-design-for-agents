@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { defaultValues, maxAdmittedInSpan } from "./scene.ts";
 import { scenes } from "./index.ts";
 import { sharedIpScene } from "./shared-ip.ts";
+import { algorithmComparisonScene } from "./algorithm-comparison.ts";
 import { windowEdgeScene, worstCaseInOneSecond } from "./window-edge.ts";
 
 test("every scene is deterministic for a seed", () => {
@@ -47,4 +48,41 @@ test("shared-ip: counting identities separately admits the office and still limi
   assert.ok(share("per-ip-only", "office") < 0.6);
   assert.ok(share("identities-separate", "office") > 0.95);
   assert.ok(share("identities-separate", "abuser") < 0.8);
+});
+
+test("algorithm-comparison: every lane stays within its stated worst case, the log within the limit", () => {
+  const patterns = algorithmComparisonScene.params.find((p) => p.id === "pattern");
+  assert.ok(patterns && patterns.kind === "choice");
+  for (const { value: pattern } of patterns.options) {
+    for (const limit of [2, 10, 40]) {
+      for (let seed = 1; seed <= 20; seed++) {
+        const run = algorithmComparisonScene.run({ pattern, limit, seed });
+        for (const lane of run.lanes) {
+          assert.ok(maxAdmittedInSpan(lane.decisions, 1000) <= worstCaseInOneSecond(lane.id, limit), `${pattern} ${limit} ${seed} ${lane.id}`);
+        }
+      }
+    }
+  }
+});
+
+test("algorithm-comparison: nginx's leaky bucket decides like a token bucket with capacity burst + 1", () => {
+  for (const pattern of ["boundary-burst", "steady", "random"]) {
+    for (const limit of [2, 7, 10, 40]) {
+      for (let seed = 1; seed <= 30; seed++) {
+        const run = algorithmComparisonScene.run({ pattern, limit, seed });
+        const allowed = (id: string) => run.lanes.find((l) => l.id === id)!.decisions.map((d) => d.allowed);
+        assert.deepEqual(allowed("nginx-leaky-bucket"), allowed("token-bucket"), `${pattern} ${limit} ${seed}`);
+      }
+    }
+  }
+});
+
+test("every decision carries its reason and every state sample stays in its axis", () => {
+  for (const scene of scenes) {
+    const run = scene.run(defaultValues(scene));
+    for (const lane of run.lanes) {
+      assert.ok(lane.decisions.every((d) => d.why.startsWith(d.allowed ? "Admitted" : "Rejected")), `${scene.slug} ${lane.id}`);
+      assert.ok(lane.state.samples.every((s) => s.value >= 0 && s.value <= lane.state.max + 1e-9), `${scene.slug} ${lane.id}`);
+    }
+  }
 });

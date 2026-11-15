@@ -12,7 +12,8 @@ export interface LaneDecision {
   tMs: number;
   group: string;
   allowed: boolean;
-  level: number;
+  // Why the limiter decided this, with the numbers it compared.
+  why: string;
 }
 
 export interface LaneSummaryItem {
@@ -20,12 +21,31 @@ export interface LaneSummaryItem {
   value: string;
 }
 
+// One point of a limiter's state over time. `carried` is the part of `value`
+// that comes from an earlier window (the sliding window counter's weighted
+// previous count); the rest is new.
+export interface StateSample {
+  tMs: number;
+  value: number;
+  carried?: number;
+}
+
+export interface LaneState {
+  // What the area shows, for example "Count in this window" or "Tokens in the bucket".
+  label: string;
+  max: number;
+  // A reference line: the limit or burst a count is compared with, or a bucket's capacity.
+  threshold: { value: number; label: string };
+  samples: StateSample[];
+}
+
 export interface Lane {
   id: string;
   label: string;
-  levelLabel: string;
-  levelMax: number;
+  // One line on how the limiter decides, shown under its name.
+  rule: string;
   decisions: LaneDecision[];
+  state: LaneState;
   summary: LaneSummaryItem[];
 }
 
@@ -60,7 +80,8 @@ export type SceneParamValues = Record<string, number | string>;
 export interface SceneDefinition {
   slug: string;
   title: string;
-  stepSlug: string;
+  // The page the scene belongs to: a path step, or a catalog page such as "algorithms".
+  home: { kind: "step"; slug: string } | { kind: "catalog"; name: string };
   params: SceneParam[];
   run(values: SceneParamValues): SceneRun;
 }

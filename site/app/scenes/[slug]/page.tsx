@@ -28,17 +28,29 @@ async function SceneContent({ params }: { params: PageProps<"/scenes/[slug]">["p
   const { slug } = await params;
   const scene = findScene(slug);
   if (!scene) notFound();
-  const stepBuilt = listSteps().some((step) => step.slug === scene.stepSlug);
+  const home = scene.home;
+  const stepBuilt = home.kind === "step" && listSteps().some((step) => step.slug === home.slug);
   return (
     <div className="flex max-w-4xl flex-col gap-4">
       <p className="text-sm text-ink-secondary">
-        Scene from the step{" "}
-        {stepBuilt ? (
-          <Link href={`/steps/${scene.stepSlug}`} className="font-mono text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
-            {scene.stepSlug}
-          </Link>
+        {home.kind === "catalog" ? (
+          <>
+            Scene from{" "}
+            <Link href={`/catalog/${home.name}`} className="font-mono text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+              {home.name}
+            </Link>
+          </>
         ) : (
-          <span className="font-mono text-ink">{scene.stepSlug} (not built yet)</span>
+          <>
+            Scene from the step{" "}
+            {stepBuilt ? (
+              <Link href={`/steps/${home.slug}`} className="font-mono text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+                {home.slug}
+              </Link>
+            ) : (
+              <span className="font-mono text-ink">{home.slug} (not built yet)</span>
+            )}
+          </>
         )}
       </p>
       <ScenePlayer slug={scene.slug} showSceneLink={false} />

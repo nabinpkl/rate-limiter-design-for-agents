@@ -2,15 +2,15 @@
 // showing capacity for bursts and a steady refill.
 
 import { poissonArrivals, seededRandom } from "../random.ts";
-import { takeTokens, type TokenBucketState } from "../token-bucket.ts";
-import { maxAdmittedInSpan, type LaneDecision, type SceneDefinition } from "./scene.ts";
+import { tokenBucketRun } from "./lanes.ts";
+import { maxAdmittedInSpan, type SceneDefinition, type SceneRequest } from "./scene.ts";
 
 const DURATION_MS = 8000;
 
 export const tokenBucketScene: SceneDefinition = {
   slug: "token-bucket",
   title: "Token bucket",
-  stepSlug: "identity-limit-one-server",
+  home: { kind: "step", slug: "identity-limit-one-server" },
   params: [
     { kind: "number", id: "capacity", label: "Burst capacity", min: 1, max: 40, step: 1, defaultValue: 10 },
     { kind: "number", id: "rate", label: "Refill per second", min: 1, max: 40, step: 1, defaultValue: 5 },
@@ -24,15 +24,9 @@ export const tokenBucketScene: SceneDefinition = {
     for (let start = 200; start < DURATION_MS; start += 1500 + Math.floor(random() * 1000)) {
       times.push(...poissonArrivals(random, rate * 6, start, start + 600));
     }
-    times.sort((a, b) => a - b);
-    const config = { capacity, refillTokens: rate, periodMs: 1000 };
-    let state: TokenBucketState | null = null;
-    const decisions: LaneDecision[] = times.map((tMs) => {
-      const result = takeTokens(config, state, tMs);
-      state = result.state;
-      return { tMs, group: "client", allowed: result.decision.allowed, level: result.decision.remainingMilli / 1000 };
-    });
-    const admitted = decisions.filter((d) => d.allowed).length;
+    const requests: SceneRequest[] = times.sort((a, b) => a - b).map((tMs) => ({ tMs, client: "client", group: "client", cost: 1 }));
+    const run = tokenBucketRun(requests, DURATION_MS, capacity, rate);
+    const admitted = run.decisions.filter((d) => d.allowed).length;
     return {
       durationMs: DURATION_MS,
       markersMs: Array.from({ length: DURATION_MS / 1000 - 1 }, (_, i) => (i + 1) * 1000),
@@ -41,12 +35,12 @@ export const tokenBucketScene: SceneDefinition = {
         {
           id: "token-bucket",
           label: "Token bucket",
-          levelLabel: "tokens left",
-          levelMax: capacity,
-          decisions,
+          rule: `Each request takes a token; the bucket holds ${capacity} and refills ${rate} per second.`,
+          decisions: run.decisions,
+          state: { label: "Tokens in the bucket", max: capacity, threshold: { value: capacity, label: "capacity" }, samples: run.samples },
           summary: [
-            { label: "Admitted", value: `${admitted} of ${decisions.length}` },
-            { label: "Most in any 1 s", value: `${maxAdmittedInSpan(decisions, 1000)}` },
+            { label: "Whole run: admitted", value: `${admitted} of ${run.decisions.length}` },
+            { label: "Most in any 1 s", value: `${maxAdmittedInSpan(run.decisions, 1000)}` },
           ],
         },
       ],

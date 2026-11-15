@@ -4,6 +4,7 @@
 
 import { poissonArrivals, seededRandom } from "../random.ts";
 import { takeTokens, tokensAtMilli, type TokenBucketState } from "../token-bucket.ts";
+import { simulate, tokenBucketRun, type LaneRun } from "./lanes.ts";
 import type { Lane, LaneDecision, SceneDefinition, SceneRequest } from "./scene.ts";
 
 const DURATION_MS = 10000;
@@ -27,7 +28,7 @@ function summarize(decisions: LaneDecision[]): { label: string; value: string }[
     return all.length ? `${Math.round((admitted / all.length) * 100)}% of ${all.length}` : "none sent";
   };
   return [
-    { label: "Office admitted", value: share("office") },
+    { label: "Whole run: office admitted", value: share("office") },
     { label: "Abuser admitted", value: share("abuser") },
   ];
 }
@@ -35,7 +36,7 @@ function summarize(decisions: LaneDecision[]): { label: string; value: string }[
 export const sharedIpScene: SceneDefinition = {
   slug: "shared-ip",
   title: "Shared IP",
-  stepSlug: "ip-limit-at-the-edge",
+  home: { kind: "step", slug: "ip-limit-at-the-edge" },
   params: [
     { kind: "number", id: "officeUsers", label: "Office users", min: 1, max: 80, step: 1, defaultValue: 40 },
     { kind: "number", id: "abuserRate", label: "Abuser requests per second", min: 0, max: 80, step: 1, defaultValue: 30 },
@@ -49,33 +50,60 @@ export const sharedIpScene: SceneDefinition = {
     const ipConfig = { capacity: ipRate * 2, refillTokens: ipRate, periodMs: 1000 };
     const userConfig = { capacity: PER_USER_BURST, refillTokens: PER_USER_RATE, periodMs: 1000 };
 
-    let ipOnly: TokenBucketState | null = null;
-    const ipOnlyDecisions: LaneDecision[] = [];
-    let ipForAnonymous: TokenBucketState | null = null;
-    const perUser = new Map<string, TokenBucketState>();
-    const separateDecisions: LaneDecision[] = [];
+    const ipOnly = tokenBucketRun(requests, DURATION_MS, ipConfig.capacity, ipRate);
 
-    for (const r of requests) {
-      const a = takeTokens(ipConfig, ipOnly, r.tMs);
-      ipOnly = a.state;
-      ipOnlyDecisions.push({ tMs: r.tMs, group: r.group, allowed: a.decision.allowed, level: a.decision.remainingMilli / 1000 });
-
-      if (r.group === "office") {
-        // A verified user is counted under their identity, not against the IP.
-        const b = takeTokens(userConfig, perUser.get(r.client) ?? null, r.tMs);
-        perUser.set(r.client, b.state);
-        const ipLevel = ipForAnonymous ? tokensAtMilli(ipConfig, ipForAnonymous, r.tMs) / 1000 : ipConfig.capacity;
-        separateDecisions.push({ tMs: r.tMs, group: r.group, allowed: b.decision.allowed, level: ipLevel });
-      } else {
-        const b = takeTokens(ipConfig, ipForAnonymous, r.tMs);
-        ipForAnonymous = b.state;
-        separateDecisions.push({ tMs: r.tMs, group: r.group, allowed: b.decision.allowed, level: b.decision.remainingMilli / 1000 });
-      }
+    // A verified office user is counted under their identity, not against the IP.
+    interface SeparateState {
+      ip: TokenBucketState | null;
+      users: ReadonlyMap<string, TokenBucketState>;
     }
+    const separate: LaneRun = simulate<SeparateState>(
+      requests,
+      DURATION_MS,
+      (state, tMs) => ({ value: tokensAtMilli(ipConfig, state?.ip ?? null, tMs) / 1000 }),
+      (state, r) => {
+        const current: SeparateState = state ?? { ip: null, users: new Map() };
+        if (r.group === "office") {
+          const before = tokensAtMilli(userConfig, current.users.get(r.client) ?? null, r.tMs) / 1000;
+          const b = takeTokens(userConfig, current.users.get(r.client) ?? null, r.tMs);
+          const users = new Map(current.users).set(r.client, b.state);
+          const why = b.decision.allowed
+            ? `Admitted: verified ${r.client} has ${before.toFixed(2)} of ${PER_USER_BURST} tokens of their own; the IP limit does not count them.`
+            : `Rejected: verified ${r.client} used up their own ${PER_USER_BURST} tokens.`;
+          return { allowed: b.decision.allowed, why, state: { ip: current.ip, users } };
+        }
+        const before = tokensAtMilli(ipConfig, current.ip, r.tMs) / 1000;
+        const b = takeTokens(ipConfig, current.ip, r.tMs);
+        const why = b.decision.allowed
+          ? `Admitted: anonymous, so it takes one of the IP's ${before.toFixed(2)} tokens.`
+          : `Rejected: anonymous, and the IP's bucket has ${before.toFixed(2)} tokens.`;
+        return { allowed: b.decision.allowed, why, state: { ip: b.state, users: current.users } };
+      },
+    );
 
+    const ipState = (samples: LaneRun["samples"]) => ({
+      label: "IP tokens in the bucket",
+      max: ipConfig.capacity,
+      threshold: { value: ipConfig.capacity, label: "capacity" },
+      samples,
+    });
     const lanes: Lane[] = [
-      { id: "per-ip-only", label: "Per-IP limit only", levelLabel: "IP tokens left", levelMax: ipConfig.capacity, decisions: ipOnlyDecisions, summary: summarize(ipOnlyDecisions) },
-      { id: "identities-separate", label: "Verified identities counted separately", levelLabel: "IP tokens left", levelMax: ipConfig.capacity, decisions: separateDecisions, summary: summarize(separateDecisions) },
+      {
+        id: "per-ip-only",
+        label: "Per-IP limit only",
+        rule: `Every request takes a token from the one IP bucket: ${ipConfig.capacity} at most, refilled ${ipRate} per second.`,
+        decisions: ipOnly.decisions,
+        state: ipState(ipOnly.samples),
+        summary: summarize(ipOnly.decisions),
+      },
+      {
+        id: "identities-separate",
+        label: "Verified identities counted separately",
+        rule: `Verified users take from their own bucket (${PER_USER_BURST}, refilled ${PER_USER_RATE} per second); only anonymous requests take from the IP bucket.`,
+        decisions: separate.decisions,
+        state: ipState(separate.samples),
+        summary: summarize(separate.decisions),
+      },
     ];
     return {
       durationMs: DURATION_MS,

@@ -48,6 +48,7 @@ it changes and which built parts still apply.
 - [failure-classes.md](failure-classes.md): how a missed check fails, and the seven invariants.
 - [common-checks.md](common-checks.md): checks that apply to every step.
 - [choosing-the-numbers.md](choosing-the-numbers.md): where each limit's number comes from.
+- [algorithms.md](algorithms.md): how the five common algorithms decide, and which to choose.
 - [blueprint-template.md](blueprint-template.md): the output formats.
 - [coverage-map.md](coverage-map.md): every known situation and how far the kit covers it.
 - `steps/`: one file per built step.

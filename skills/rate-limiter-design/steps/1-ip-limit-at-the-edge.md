@@ -78,7 +78,8 @@ This step applies when any of these hold:
    boundary, to any client that times its requests for it. A sliding window
    counter and a token bucket can also admit close to twice the limit in some
    one-second span, but only to a client that was quiet just before (see the
-   `window-edge` scene). nginx `burst=N nodelay` admits N + 1 requests at once.
+   `window-edge` scene, and [algorithms.md](../algorithms.md) for how each
+   algorithm decides). nginx `burst=N nodelay` admits N + 1 requests at once.
 7. **Treat edge limits as approximate.** Edges count per data center or per
    node, so the effective limit can be a multiple of the configured one. They
    protect servers. They never enforce a paid allowance or a spend cap.

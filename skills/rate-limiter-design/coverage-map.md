@@ -413,11 +413,11 @@ How the number of callers changes the design:
 
 Built: token bucket (`identity-limit-one-server`, `distributed-limit`), token bucket with debt and concurrency limit with leased slots (`llm-token-budget`), fixed window and
 sliding window counter (the `ip-limit-at-the-edge` step's visual scene; Cloudflare and Kong use window counters, while nginx `limit_req` is a leaky bucket and AWS API Gateway a token bucket),
-and the ledger counter (`quota-ledger`).
+and the ledger counter (`quota-ledger`). [algorithms.md](algorithms.md) compares how each decides, with nginx's leaky bucket.
 
 | Algorithm | When it fits | Why it is not built |
 |---|---|---|
-| `sliding-window-log` | Exact counts at low volume | Stores every timestamp; ruled out by `many-keys` |
+| `sliding-window-log` | Exact counts at low volume | Stores every timestamp; ruled out by `many-keys`. Explained and simulated in [algorithms.md](algorithms.md), not in the reference |
 | `leaky-bucket-queue` | Shaping, where requests wait | Belongs to `outbound-third-party` |
 | `gcra` | Token bucket behavior with one stored value; can schedule a wait | Same decisions as token bucket; saves memory only at `many-keys` scale |
 | `adaptive-limits` | Limits that follow measured capacity | Belongs to `load-shedding` and `outbound-third-party` |

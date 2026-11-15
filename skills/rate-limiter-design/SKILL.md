@@ -37,6 +37,8 @@ For a system that needs a limiter, or a change to one.
    built parts its Reuse line names. Do not invent a design and present it as
    the kit's.
 6. Set each limit's number with [choosing-the-numbers.md](choosing-the-numbers.md).
+   When the step leaves the algorithm open (an edge product's choice, a
+   different limiter library), choose it with [algorithms.md](algorithms.md).
 7. Write the blueprint with [blueprint-template.md](blueprint-template.md),
    including each limit's overshoot bound.
 

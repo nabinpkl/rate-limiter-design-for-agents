@@ -1,0 +1,39 @@
+{
+  "algorithm": "nginx-leaky-bucket",
+  "units": "nginx limit_req with nodelay, from ngx_http_limit_req_lookup in nginx release-1.31.8. Times in whole milliseconds. State is excess in thousandths of a request and the time of the last admitted request. A request computes excess = stored - rate_per_second * 1000 * ms / 1000 + 1000, floored at 0, where ms is the time since the stored time (0 when the clock stepped back). It is admitted when that excess is at most burst * 1000, and only then is the excess stored and the time moved. The first request for a key is admitted with excess 0. expect.excess_milli is the stored excess after the operation. Every request costs 1.",
+  "cases": [
+    {
+      "name": "burst plus one at once, then one per refill interval",
+      "config": { "rate_per_second": 2, "burst": 2 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "expect": { "allowed": true, "excess_milli": 0 } },
+        { "t_ms": 0, "op": "take", "expect": { "allowed": true, "excess_milli": 1000 } },
+        { "t_ms": 0, "op": "take", "expect": { "allowed": true, "excess_milli": 2000 } },
+        { "t_ms": 0, "op": "take", "expect": { "allowed": false, "excess_milli": 2000 } },
+        { "t_ms": 250, "op": "take", "expect": { "allowed": false, "excess_milli": 2000 } },
+        { "t_ms": 500, "op": "take", "expect": { "allowed": true, "excess_milli": 2000 } },
+        { "t_ms": 600, "op": "take", "expect": { "allowed": false, "excess_milli": 2000 } },
+        { "t_ms": 1000, "op": "take", "expect": { "allowed": true, "excess_milli": 2000 } }
+      ]
+    },
+    {
+      "name": "idle time drains the excess to zero, never below",
+      "config": { "rate_per_second": 2, "burst": 2 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "expect": { "allowed": true, "excess_milli": 0 } },
+        { "t_ms": 5000, "op": "take", "expect": { "allowed": true, "excess_milli": 0 } },
+        { "t_ms": 5000, "op": "take", "expect": { "allowed": true, "excess_milli": 1000 } }
+      ]
+    },
+    {
+      "name": "a clock that steps back drains nothing",
+      "config": { "rate_per_second": 2, "burst": 2 },
+      "ops": [
+        { "t_ms": 1000, "op": "take", "expect": { "allowed": true, "excess_milli": 0 } },
+        { "t_ms": 1000, "op": "take", "expect": { "allowed": true, "excess_milli": 1000 } },
+        { "t_ms": 1000, "op": "take", "expect": { "allowed": true, "excess_milli": 2000 } },
+        { "t_ms": 900, "op": "take", "expect": { "allowed": false, "excess_milli": 2000 } }
+      ]
+    }
+  ]
+}

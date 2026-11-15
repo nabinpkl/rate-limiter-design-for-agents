@@ -23,6 +23,16 @@ export default async function siteLayoutScenario({ page, sweep }) {
   });
   await sweep("scene shared-ip", { setup: async () => { await page.goto(`${BASE}/scenes/shared-ip`); await page.waitFor(ready); } });
   await sweep("scene token-bucket, step not built", { setup: async () => { await page.goto(`${BASE}/scenes/token-bucket`); await page.waitFor(ready); } });
+  await sweep("catalog algorithms, comparison scene", { setup: async () => { await page.goto(`${BASE}/catalog/algorithms`); await page.waitFor(ready); } });
+  await sweep("scene algorithm-comparison, zoomed, steady", {
+    setup: async () => {
+      await page.goto(`${BASE}/scenes/algorithm-comparison`);
+      await page.waitFor(ready);
+      await page.click("text=Steady, 1.5 times the limit");
+      await page.click("text=2 s around the time");
+    },
+  });
+  await sweep("catalog SKILL", { setup: async () => { await page.goto(`${BASE}/catalog/SKILL`); await page.waitFor(ready); } });
   await sweep("catalog coverage-map, long tables", { setup: async () => { await page.goto(`${BASE}/catalog/coverage-map`); await page.waitFor(ready); } });
   await sweep("catalog common-checks", { setup: async () => { await page.goto(`${BASE}/catalog/common-checks`); await page.waitFor(ready); } });
   await sweep("catalog blueprint-template, code blocks", { setup: async () => { await page.goto(`${BASE}/catalog/blueprint-template`); await page.waitFor(ready); } });
