@@ -19,21 +19,23 @@ Each entry has one of three statuses:
 A listed entry is a deliberate decision not to build, recorded so that it can
 be revisited. It is not a complete design.
 
-## 1. Built: the path
+## 1. The path
 
 The five steps follow the order in which most systems meet the problem. Each
-step keeps the must-haves of the steps before it.
+step keeps the must-haves of the steps before it. Only a step with a step file
+is built; the others are designed in this kit's repository and listed here so a
+design can name them, but their guidance is not yet in this folder.
 
-| Step | Situation | What the step settles |
-|---|---|---|
-| `ip-limit-at-the-edge` | One API, anonymous or mixed traffic, floods and bursts | The edge rejects by IP before the app runs. Why the app should not do this work. Shared IPs (office NAT, mobile carriers), IPv6, forwarded headers, direct access to the origin. |
-| `identity-limit-one-server` | Callers have API keys or accounts. One server, several workers or threads. | The key comes from a verified identity. Counting is atomic and shared by every worker. Plan tiers and weighted cost. |
-| `distributed-limit` | Several instances, or several APIs that share limits | The store is a network dependency: one clock, timeouts, behavior when the store is down, eviction, several limits on one request. |
-| `quota-ledger` | An allowance per billing period that customers pay for | Rate limit and quota as two systems. A durable ledger. Hard and soft quotas and how each changes the design. |
-| `llm-token-budget` | Requests whose cost is known only after the response | Charging after the fact, the bound on overshoot, streamed responses that end early. Token rate plus token quota. A limit on requests in flight per caller. |
+| Step | Status | Situation | What the step settles |
+|---|---|---|---|
+| [`ip-limit-at-the-edge`](steps/1-ip-limit-at-the-edge.md) | Built | One API, anonymous or mixed traffic, floods and bursts | The edge rejects by IP before the app runs. Why the app should not do this work. Shared IPs (office NAT, mobile carriers), IPv6, forwarded headers, direct access to the origin. |
+| `identity-limit-one-server` | Not yet built | Callers have API keys or accounts. One server, several workers or threads. | The key comes from a verified identity. Counting is atomic and shared by every worker. Plan tiers and weighted cost. |
+| `distributed-limit` | Not yet built | Several instances, or several APIs that share limits | The store is a network dependency: one clock, timeouts, behavior when the store is down, eviction, several limits on one request. |
+| `quota-ledger` | Not yet built | An allowance per billing period that customers pay for | Rate limit and quota as two systems. A durable ledger. Hard and soft quotas and how each changes the design. |
+| `llm-token-budget` | Not yet built | Requests whose cost is known only after the response | Charging after the fact, the bound on overshoot, streamed responses that end early. Token rate plus token quota. A limit on requests in flight per caller. |
 
-Checks that apply to every step (rollout in log-only mode, choosing the
-numbers, response format, metrics, exemptions) are in `common-checks.md`.
+Checks that apply to every step are in [common-checks.md](common-checks.md), and
+the failure class of every check is defined in [failure-classes.md](failure-classes.md).
 
 ## 2. Listed: other things that get limited
 

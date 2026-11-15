@@ -28,53 +28,34 @@ Compose) runs each step and produces the measured numbers the steps quote.
 
 ## Status
 
-Planning. The [coverage map](skills/rate-limiter-design/coverage-map.md) is
-written. The rest of the skill, `site/`, `vectors/` and `reference/` do not
-exist yet; the build order is in [docs/plans/v0.md](docs/plans/v0.md).
+One of five steps is built: `ip-limit-at-the-edge`, with its step file, test
+vectors, reference code, a measured run, two scenes on the site and five trap
+fixtures. The other four steps are designed in [SPEC.md](SPEC.md) and listed in
+the skill's coverage map. The build order is in [docs/plans/v0.md](docs/plans/v0.md).
 
-## Three separate problems
+## What the kit says
 
-Most rate limiting mistakes come from treating three different problems as one.
+The three problems (per-IP limits, per-caller limits and quotas), the path of
+five steps and their status are in
+[skills/rate-limiter-design/overview.md](skills/rate-limiter-design/overview.md).
+Every situation the kit lists but does not build is in the
+[coverage map](skills/rate-limiter-design/coverage-map.md).
 
-| | IP rate limit | Per-identity rate limit | Quota |
-|---|---|---|---|
-| Question it answers | Is this source flooding us? | Is this caller going too fast right now? | Has this account used what it paid for? |
-| Protects | The server | Fairness between callers | The plan the customer bought |
-| Window | Seconds | Seconds to minutes | Day, month, billing period |
-| Key | IP address, before authentication | Verified API key or account | Tenant or account |
-| If its state is lost | Nothing of value is lost | A few seconds of counting reset | A billing error |
-| Where it runs | CDN, WAF or gateway | App with Redis | App with a database ledger |
+## Running it
 
-## The path
+Needs `just`, uv, pnpm, Node 24 and Docker.
 
-| Step | Situation |
-|---|---|
-| `ip-limit-at-the-edge` | One API. The edge rejects floods by IP before the app runs. Shared office and carrier IPs, IPv6, forwarded headers, direct access to the origin. |
-| `identity-limit-one-server` | Limits per API key or account on one server with several workers or threads. |
-| `distributed-limit` | Several instances or several APIs sharing limits through Redis, and what happens when Redis is slow or down. |
-| `quota-ledger` | Rate limit against quota. A durable ledger, with hard and soft quotas. |
-| `llm-token-budget` | Requests whose cost is known only after the response. |
-
-## Situations listed but not built
-
-The coverage map has an entry for each of these, among others: login and
-one-time codes, expensive endpoints, calls out to a rate-limited provider,
-organizations with many users, serverless functions, Kubernetes, several
-regions, one very large caller, one very popular resource, and load shedding.
-
-## The agent pathway
-
-```
-intake questions   ->  path steps and        ->  blueprint            ->  audit
-what is protected,     listed situations         key, layer,              each must-have:
-who calls, window,     `identity-limit-one-server` + `quota-ledger`, plus             algorithm, store,        met, missed,
-cost, runtime,         "login is listed,         outage behavior,         not applicable,
-scale                  not built"                response, metrics        cannot verify
+```bash
+just test            # Python reference, edge key functions, site simulations
+just check           # tests, type checks, lint and a production build of the site
+just dev             # nginx edge on http://localhost:8080 in front of the reference api
+just site            # the site on http://localhost:3000
+just measure-edge    # the ip-limit-at-the-edge measured run (about 70 seconds)
 ```
 
 ## The skill in another project
 
-Once v0 exists, the skill folder is self-contained: copy or symlink
+The skill folder is self-contained: copy or symlink
 `skills/rate-limiter-design/` into a project's `.agents/skills/` or
 `.claude/skills/`, or into `~/.claude/skills/`, then ask the agent to design a
 new limiter or audit an existing one. The folder links to nothing in this

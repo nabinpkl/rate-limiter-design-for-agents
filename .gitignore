@@ -18,3 +18,9 @@ build/
 .idea/
 .vscode/
 *.swp
+
+# Local record of the last layout sweep
+.last-layout-sweep.json
+
+# Layout sweep output
+site/frontend-layout-sweep-out/

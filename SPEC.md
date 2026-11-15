@@ -17,24 +17,20 @@ built one step at a time, and moves every situation that is not built into the
 There is no separate guide. The path steps, read in order on the site with
 their scenes, are the deep dive ([ADR 0005](docs/adr/0005-site-renders-the-catalog.md)).
 
-Planned tree:
+Tree (built parts as of `ip-limit-at-the-edge`; later steps add to it):
 
 ```
 skills/rate-limiter-design/
-  SKILL.md
-  coverage-map.md            (exists)
-  questions.md
-  common-checks.md
-  choosing-the-numbers.md
-  blueprint-template.md
-  steps/1-ip-limit-at-the-edge.md ... 5-llm-token-budget.md
-site/                         Next.js app, deployed to Vercel
-  app/  sim/  scenes/
+  SKILL.md  overview.md  questions.md  failure-classes.md  common-checks.md
+  choosing-the-numbers.md  blueprint-template.md  coverage-map.md
+  steps/1-ip-limit-at-the-edge.md     (later: 2-identity-limit-one-server.md ...)
+site/                                 Next.js app, deployed to Vercel
+  app/  components/  features/catalog/  features/scenes/
+  sim/                                algorithms and scenes, no framework imports
 vectors/
-  token-bucket.json  token-bucket-debt.json  concurrency-limit.json
-  fixed-window.json  sliding-window-counter.json
+  token-bucket.json  fixed-window.json  sliding-window-counter.json
 reference/
-  pyproject.toml  compose.yaml  nginx/
+  pyproject.toml  compose.yaml  Dockerfile  nginx/
   src/ratelimit_ref/  tests/  loadtest/  traps/
 ```
 
@@ -82,56 +78,8 @@ links to nothing in this repository.
 
 ### 3.1 `ip-limit-at-the-edge`
 
-- **Layer.** The CDN, WAF or gateway. A flood rejected in the app still costs
-  a connection, request parsing and a worker for each rejection, so the app
-  spends its CPU on the traffic it is refusing. The measured run shows the
-  difference.
-- **Client IP.** With a proxy in front, the socket address is the proxy.
-  The client IP comes from the forwarded header, counted from the right by
-  the number of trusted proxies, or from the edge's own header (for example
-  Cloudflare's `CF-Connecting-IP`). The leftmost entry is set by the client
-  and is never trusted.
-- **Origin access.** The origin accepts traffic only from the edge. Without
-  this, an attacker calls the origin directly and the edge limit does nothing.
-  Mutual TLS from the edge, a tunnel or a private network is stronger than an
-  IP allowlist of edge ranges, and the origin's address is changed after the
-  move behind the edge, because the old one is already known.
-- **Shared IPs.** An office, a university or a mobile carrier puts many users
-  behind one IPv4 address, so the IP limit is set high enough for a shared
-  address and requests with a verified identity are not counted against it.
-  The per-identity limit (`identity-limit-one-server`) is the strict one.
-- **IPv6.** An end site gets at least one /64 and usually more (a /56 is the
-  common home allocation), so one subscriber can rotate across 256 or more
-  /64 prefixes. IPv6 clients are keyed by /64, and a second, looser limit
-  counts them by /56. Before any prefix is applied, an IPv4-mapped IPv6
-  address (`::ffff:192.0.2.1`) is converted to its IPv4 form and keyed as
-  IPv4. Without the conversion, every IPv4 client on a dual-stack server falls
-  into one IPv6 bucket (express-rate-limit advisory GHSA-46wh-pxpv-q5gq).
-- **Algorithm.** Whatever the edge provides, and edges differ: nginx
-  `limit_req` is a leaky bucket, AWS API Gateway a token bucket, Cloudflare a
-  sliding window approximation. Where an edge offers only windows, the
-  sliding window counter is preferred; the `window-edge` scene shows a fixed
-  window admitting up to twice its limit across a boundary.
-- **Not a quota.** Edge limits are approximate by design (counted per data
-  center or per node). They protect servers and never enforce a paid
-  allowance or a spend cap.
-- **Reference.** nginx `limit_req` runs in Compose as the local edge. A
-  Cloudflare rule is described in the step file and is not verified against a
-  live account.
-- **Limit of the step.** An IP limit stops one noisy source. It does not stop
-  an attacker with many IPs (coverage map: `distributed-sources`).
-
-Must-haves:
-
-| Slug | Class | Met when |
-|---|---|---|
-| `edge-enforces-ip-limit` | `scale-or-attack-only` | The per-IP limit is configured at the CDN, WAF or gateway, not in the app process |
-| `client-ip-from-trusted-hop` | `standing-bypass` | The client IP is the edge's own header or the forwarded-header entry counted from the right by the number of trusted proxies, with ports and brackets parsed off; the leftmost entry is never used |
-| `origin-accepts-edge-only` | `standing-bypass` | The origin rejects traffic that did not come through the edge (edge IP ranges, an authenticated origin pull, or a private network) |
-| `shared-ip-headroom` | `blocks-legitimate-callers` | The IP limit is sized for a shared address, and requests with a verified identity are not counted against it |
-| `ipv4-mapped-normalized` | `blocks-legitimate-callers` | An IPv4-mapped IPv6 address is converted to IPv4 before any prefix is applied |
-| `ipv6-grouped-by-64` | `standing-bypass` | Native IPv6 clients are keyed by their /64 prefix |
-| `ipv6-coarse-prefix-limit` | `scale-or-attack-only` | A second, looser limit counts IPv6 clients by /56, so rotating across /64 prefixes still meets a limit |
+Built. The design, must-haves, traps and measured result are in the step file,
+[skills/rate-limiter-design/steps/1-ip-limit-at-the-edge.md](skills/rate-limiter-design/steps/1-ip-limit-at-the-edge.md).
 
 ### 3.2 `identity-limit-one-server`
 
@@ -361,146 +309,20 @@ Must-haves:
 
 ### 3.6 Failure classes and invariants
 
-Missing a check does not always cost the same. Going over a limit takes three
-forms: a bounded slip (a few requests over, corrected by the next refill,
-acceptable for a limit that protects a server); a slip the caller controls
-(a race admits as many extra requests as the caller sends in parallel, so an
-attacker sets its size); and a standing bypass (the limit does not exist for
-some caller or some moment, and nothing repairs it). Every must-have and
-common check has one of six classes, listed from most to least severe:
+The six failure classes, the seven invariants and each step's bound on
+overshoot are in
+[skills/rate-limiter-design/failure-classes.md](skills/rate-limiter-design/failure-classes.md).
+The class of each must-have is in the step designs above and, for a built step,
+in its step file.
 
-| Class | When the check is missed | Repairs itself | Needed |
-|---|---|---|---|
-| `standing-bypass` | Some caller always has a way past the limit, or usage is never recorded | No | At any scale |
-| `blocks-legitimate-callers` | The limiter rejects or slows callers who are inside their limit, or takes the API down | Often not | At any scale |
-| `wrong-charge` | A customer is charged twice, charged for nothing, or not charged for work done; errors accumulate | No | Wherever a quota is paid for |
-| `concurrency-slip` | A few requests over at low concurrency; as many as the caller sends in parallel when the caller tries | Yes, at the next refill | When callers are not trusted |
-| `scale-or-attack-only` | Nothing at small scale; a failure at many callers, many instances, large limits or under a flood | Varies | When its condition holds, which the step file states |
-| `operability` | No limit breaks; a failure becomes invisible, or a limit hard to change or test | Not applicable | When the team can afford it; `outage-counted` at any scale |
-
-A design is sound when seven invariants hold. Each one names the checks that
-uphold it, written without the step prefix:
-
-- **`key-not-caller-chosen`.** Every request is counted under a key the
-  caller cannot choose or omit. Upheld by `key-from-verified-identity`,
-  `client-ip-from-trusted-hop`, `origin-accepts-edge-only`,
-  `ipv6-grouped-by-64`, `empty-key-decided`.
-- **`one-shared-count`.** A caller has one count, shared by every process
-  that serves them. Upheld by `shared-count`, `atomic-count`,
-  `limit-scoped-keys`, `service-scoped-keys`.
-- **`state-outlives-refill`.** A key's state lasts at least one full refill,
-  and the caller cannot reset it. Upheld by `keys-expire`,
-  `no-evicting-store`, `elapsed-floor-zero`, `durable-ledger`.
-- **`usage-always-recorded`.** Usage that happened is recorded however the
-  request ended. Upheld by `settle-actual-usage`, `settle-on-any-end`,
-  `idempotent-charge`, `idempotency-stores-outcome`, `event-per-charge`.
-- **`failure-decided-and-visible`.** A limiter failure is a decided, counted
-  state. It never silently turns the limit off and never takes the API down.
-  Upheld by `store-timeout`, `outage-behavior-per-route`,
-  `ledger-outage-behavior`, `outage-counted`.
-- **`no-permanent-lockout`.** The limiter cannot lock out a caller who is
-  inside their limit. Upheld by `slots-are-leases`,
-  `health-and-internal-exempt`, `rejections-not-cached`,
-  `enforcement-off-switch`, `rejected-requests-counted-policy`,
-  `shared-ip-headroom`, `ipv4-mapped-normalized`.
-- **`overshoot-bound-stated`.** The most a caller can exceed a limit by is a
-  number the design states. Each step's bound:
-
-  | Step | Bound on overshoot |
-  |---|---|
-  | `ip-limit-at-the-edge` | Approximate by design. A fixed window admits up to twice its limit across a boundary; a limit counted per edge node multiplies by the node count. |
-  | `identity-limit-one-server` | Zero with `shared-count` and `atomic-count`. Without `atomic-count`, the caller's parallel requests. |
-  | `distributed-limit` | Zero while the store is up. After a failover, at most one bucket's capacity. Under the local fallback, the limit times actual over expected instances. Under the open behavior, unbounded for the length of the outage. |
-  | `quota-ledger` | Zero for a hard quota. The overage ceiling for a soft quota. |
-  | `llm-token-budget` | The `max_tokens` cap times the caller's slots. |
-
-Research files in `docs/research/` written before this section use the slug
-`atomic-shared-count` for what is now `shared-count` and `atomic-count`.
+Research files in `docs/research/` written before the classes existed use the
+slug `atomic-shared-count` for what is now `shared-count` and `atomic-count`.
 
 ## 4. Common checks
 
-`common-checks.md` has the checks that apply to every step. Each check is
-referred to by its slug:
-
-- **`log-only-rollout`.** A new limit first runs in a mode that records what it
-  would reject and rejects nothing. Enforcement starts after the would-reject
-  rate has been reviewed. A log-only limit is evaluated beside the enforced
-  limits and never stops them from running: in Envoy and nginx a log-only
-  match has short-circuited or changed enforcement. The rollout test sends
-  traffic that a log-only and an enforced limit both match, and checks that
-  the enforced one still rejects.
-- **`recorded-reason-for-each-limit`.** Each limit has a recorded reason. `choosing-the-numbers.md`
-  gives the method: the server-side ceiling from measured capacity, the
-  per-caller rate from the observed distribution of real callers (well above
-  the 99th percentile of legitimate use), and burst capacity from the largest
-  legitimate burst (a page load, a batch job start).
-- **`rejection-response`.** A caller limit answers 429; overload shedding
-  answers 503. `Retry-After` is in delay seconds, never an HTTP date. The
-  body has a machine-readable error type that separates a rate limit from a
-  quota, and the request ID; a quota rejection that cannot clear soon says so
-  instead of inviting a retry. Edge and gateway defaults are checked, not
-  assumed: nginx `limit_req` and ASP.NET Core answer 503 and an HAProxy deny
-  answers 403 unless configured, and several libraries send no `Retry-After`
-  by default.
-- **`retry-jitter-and-limit-headers`.** `Retry-After` has jitter and is never
-  a reset instant shared by every caller. The `RateLimit` and
-  `RateLimit-Policy` headers follow the IETF draft current at build time, and
-  the kit records which revision. The partition key in the RateLimit headers
-  is an opaque value per policy, never a raw API key or user ID or a hash of
-  one, because a hash of a small key space can be reversed.
-- **`rejections-not-cached`.** Two parts. A 429 or shedding 503 has
-  `Cache-Control: no-store`. CDN and proxy cache rules do not cache 4xx and
-  503 responses on limited routes: a status code TTL, a "cache everything"
-  rule or nginx `proxy_cache_valid any` with ignored headers overrides
-  `no-store`, and then one caller's rejection is served to others.
-- **`enforcement-off-switch`.** A switch turns enforcement off without a
-  deploy, and an invalid limit configuration falls back to the last valid
-  one.
-- **`limit-change-staged`.** A change to limits, keys or limiter code is
-  rolled out like a deploy: validated before it propagates and staged by
-  percentage.
-- **`rejected-requests-counted-policy`.** Each limit states whether rejected
-  and failed requests consume from it, and the published documentation says
-  the same. Libraries decide this silently and differently: a token bucket
-  does not deduct on rejection, while a window counter that increments first
-  counts every rejected request.
-- **`empty-key-decided`.** The design states what a request with no key gets
-  (no client IP, no identity): it is rejected, or counted under one explicit
-  shared key with its own limit. It never skips the limit silently, which is
-  nginx's and Spring Cloud Gateway's behavior for an empty key unless
-  configured.
-- **`inbound-limit-rejects-not-waits`.** On inbound traffic the limiter
-  rejects at once with `Retry-After`, and the client waits. Waiting in the
-  server holds a worker per waiting request and turns a flood into a queue.
-  Several JVM, .NET and Node limiters default to waiting or have a queue
-  setting, so the audit checks it. Waiting belongs to outbound shaping
-  (coverage map: `outbound-third-party`), where the queue has a bound and a
-  deadline.
-- **`health-and-internal-exempt`.** Health checks and internal callers are exempt or have
-  their own limits.
-- **`decisions-counted-and-logged`.** Decisions are counted by route, plan and outcome.
-  Each rejection is logged with key, limit, route and request ID.
-- **`limits-in-config`.** No limit is a literal in route code.
-- **`time-passed-in`.** Time is passed in to the algorithm.
-
-Classes of the common checks (section 3.6):
-
-| Check | Class |
-|---|---|
-| `empty-key-decided` | `standing-bypass` |
-| `log-only-rollout` | `blocks-legitimate-callers` |
-| `rejection-response` | `blocks-legitimate-callers` |
-| `rejections-not-cached` | `blocks-legitimate-callers` |
-| `enforcement-off-switch` | `blocks-legitimate-callers` |
-| `rejected-requests-counted-policy` | `blocks-legitimate-callers` |
-| `inbound-limit-rejects-not-waits` | `blocks-legitimate-callers` |
-| `health-and-internal-exempt` | `blocks-legitimate-callers` |
-| `retry-jitter-and-limit-headers` | `scale-or-attack-only` |
-| `limit-change-staged` | `scale-or-attack-only` |
-| `recorded-reason-for-each-limit` | `operability` |
-| `decisions-counted-and-logged` | `operability` |
-| `limits-in-config` | `operability` |
-| `time-passed-in` | `operability` |
+The fourteen checks that apply to every step, with their classes, conditions
+and sources, are in
+[skills/rate-limiter-design/common-checks.md](skills/rate-limiter-design/common-checks.md).
 
 ## 5. Skill
 
@@ -537,16 +359,9 @@ version, so a later run can tell what has changed.
 
 ### 5.2 Intake questions
 
-| # | Question | Leads to |
-|---|---|---|
-| Q1 | What is being protected? (several allowed) | Server from floods: `ip-limit-at-the-edge`. Fairness between callers: `identity-limit-one-server`, `distributed-limit`. A paid allowance: `quota-ledger`. Upstream spend or LLM use: `llm-token-budget`. Credentials, heavy routes, outbound calls and the rest: the matching listed entry. |
-| Q2 | Who is the caller? | Anonymous: `ip-limit-at-the-edge` only. API key or account: `identity-limit-one-server`. Organization with many users: `org-and-user-hierarchy`. |
-| Q3 | What window does the limit have, and is it hard or soft? | Seconds to minutes: rate limit. Day or month: `quota-ledger`, with the hard or soft column of its table. |
-| Q4 | Is a request's cost fixed, weighted per route, or known only afterward? | Fixed: cost 1. Weighted: `identity-limit-one-server` cost. Afterward: `llm-token-budget`. |
-| Q5 | Where does the code run? (one server and its worker count, several instances, serverless or edge functions, Kubernetes, more than one region) | One server: `identity-limit-one-server`. Several instances: `distributed-limit`. The others: `distributed-limit` plus `serverless-functions`, `kubernetes` or `multi-region`. |
-| Q6 | What already exists? (CDN or WAF, gateway, Redis, Postgres) | Where `ip-limit-at-the-edge` runs, and which stores are available. |
-| Q7 | Which is worse on this route: rejecting a good request, or admitting one over the limit? | The store outage behavior in `distributed-limit`, per route. |
-| Q8 | How many active callers, what peak request rate, and what share comes from the largest caller? | The row of the coverage map's scale table, and `hot-key` when one caller dominates. |
+The eight intake questions, each with a slug, what the code usually answers and
+what each answer leads to, are in
+[skills/rate-limiter-design/questions.md](skills/rate-limiter-design/questions.md).
 
 ## 6. Algorithms and vectors
 
@@ -557,10 +372,26 @@ concurrency limit in Python, Lua and TypeScript; fixed window and sliding window
 All implementations use integer arithmetic so that Python, Lua and TypeScript
 agree exactly, within the range in `distributed-limit/lua-safe-integer-range`
 (every intermediate value below 2^53, because Lua and TypeScript numbers are
-doubles): time in whole milliseconds, tokens in thousandths of a token,
-and the refill given as tokens per period in milliseconds. Tokens added are
-`floor(elapsed_ms * refill_tokens * 1000 / period_ms)` and retry-after is the
-ceiling of the inverse.
+doubles). Time is in whole milliseconds, and the refill is given as tokens per
+period in milliseconds. A token bucket holds credit in exact units: one token
+is `period_ms` units, and each millisecond adds `refill_tokens` units. Refill is
+therefore exact, and the stored time is simply the later of the stored value
+and now. Remaining tokens are reported in thousandths, rounded down, and
+retry-after in milliseconds, rounded up. The bound `capacity * period_ms * 1000`
+below 2^53 covers every intermediate value.
+
+An earlier draft added `floor(elapsed_ms * refill_tokens * 1000 / period_ms)`
+thousandths per call and moved the stored time to now. That loses the
+remainder on every call, so a caller who calls often under a slow refill rate
+is starved: at one token per 3 seconds, a call every 2 ms adds nothing,
+forever. The vector case "slow refill under frequent calls loses no
+remainder" catches it.
+
+The fixed window and the sliding window counter align windows to time zero,
+do not count a rejected request, and treat a clock that steps back as the start
+of the stored window. The sliding window counter compares
+`previous * (window_ms - elapsed) + (current + cost) * window_ms` with
+`limit * window_ms`, all in integers.
 
 Vector files list operations with explicit times, so cases run without
 sleeping:
@@ -633,7 +464,10 @@ reads Redis `TIME` ([ADR 0002](docs/adr/0002-shared-test-vectors.md)).
 ## 8. Reference implementation
 
 - **Stack.** Python 3.13 or later with uv, FastAPI, the `redis` asyncio
-  client, `psycopg`, pytest. Each dependency is vetted when it is added.
+  client, `psycopg`, pytest, and aiohttp for the load tests. httpx was left
+  out: its last release was 0.28.1 on 2024-12-06. Each dependency is vetted
+  when it is added, and each Compose service is added with the step that first
+  uses it.
 - **Compose services.** `edge` (nginx), `api` (uvicorn, configurable worker
   count), `api2` (a second service for the `distributed-limit` step's shared limit), `redis`,
   `postgres`, `fake-llm`.
@@ -657,7 +491,7 @@ reads Redis `TIME` ([ADR 0002](docs/adr/0002-shared-test-vectors.md)).
   per trap (for example the bucket keyed on the raw header, the in-process
   bucket under four workers, the charge inside the request's transaction).
   Audit mode is run against them.
-- **Load test.** An async httpx script that sends a fixed pattern and prints
+- **Load test.** An async aiohttp script that sends a fixed pattern and prints
   admitted, rejected and the expected bound. Each step's measured run is one
   recipe in the justfile, and its output is written into the step file.
 

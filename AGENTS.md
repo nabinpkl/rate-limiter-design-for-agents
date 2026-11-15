@@ -8,6 +8,15 @@ Scope: [PRD.md](PRD.md). Design: [SPEC.md](SPEC.md).
 All tasks run through the `justfile`. `just` lists them. Recipes are added in
 the same change as the code they run.
 
+- `just test`: pytest for `reference/`, Node's test runner for the edge key
+  functions and for `site/sim/`.
+- `just check`: the tests, then route type generation, `tsc`, ESLint and a
+  production build of the site.
+- `just dev` / `just down`: the reference stack in Docker Compose.
+- `just measure-edge`: the `ip-limit-at-the-edge` measured run; it rewrites
+  `reference/loadtest/results/ip-limit-at-the-edge.json`, and the step file's
+  numbers are copied from that file.
+
 ## Single sources
 
 - Path steps, the coverage map, intake questions, common checks and the
@@ -61,7 +70,16 @@ the same change as the code they run.
 - Every limit, URL, port, timeout and threshold goes through `settings.py`.
 - Algorithms are pure functions of state, time and cost. Time is passed in.
 - Site: `site/sim/` has no framework imports and is tested with Node's
-  built-in test runner. Light, dark and system themes.
+  built-in test runner (TypeScript run directly, imports with the `.ts`
+  extension). Light, dark and system themes. This Next.js version differs from
+  older ones: read `site/node_modules/next/dist/docs/` before changing routing
+  or rendering. Pages are fully static (`ensureStatic = "navigation"` in the
+  root layout), and route params are read behind `<Suspense>`.
+- A step file marks where a scene goes with `<!-- scene: <scene-slug> -->`.
+  Scene slugs are defined in `site/sim/scenes/index.ts`.
+- Trap fixtures in `reference/traps/` never name their own flaw; the expected
+  findings are in `reference/traps/EXPECTED.md`, and `tests/test_traps.py`
+  keeps each trap wrong.
 - The site is deployed only when the owner says so.
 
 ## Decisions
