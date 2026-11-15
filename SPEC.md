@@ -30,7 +30,7 @@ site/                                 Next.js app, deployed to Vercel
 vectors/
   token-bucket.json  fixed-window.json  sliding-window-counter.json
 reference/
-  pyproject.toml  compose.yaml  Dockerfile  nginx/
+  pyproject.toml  compose.yaml  compose.measure.yaml  Dockerfile  nginx/
   src/ratelimit_ref/  tests/  loadtest/  traps/
 ```
 

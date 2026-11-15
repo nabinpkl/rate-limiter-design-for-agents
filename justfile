@@ -35,4 +35,4 @@ sweep sweep_script:
 
 # Measured run for the ip-limit-at-the-edge step: one flood, rejected at the edge, then in the app.
 measure-edge:
-    cd reference && docker compose build -q && uv run python -m loadtest.measure_edge
+    cd reference && docker compose --profile tools build -q && uv run python -m loadtest.measure_edge

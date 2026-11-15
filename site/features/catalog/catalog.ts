@@ -82,12 +82,16 @@ export function readStep(slug: string): string | null {
   return step ? readFileSync(path.join(STEPS_DIR, step.fileName), "utf-8") : null;
 }
 
+const FRONTMATTER = /^---\n[\s\S]*?\n---\n/;
+
 export function listCatalogPages(): string[] {
   return readdirSync(SKILL_DIR)
-    .filter((name) => name.endsWith(".md") && name !== "SKILL.md")
+    .filter((name) => name.endsWith(".md"))
     .map((name) => path.basename(name, ".md"));
 }
 
+// SKILL.md opens with the agent-facing frontmatter (name, description), which the site does not show.
 export function readCatalogPage(name: string): string | null {
-  return listCatalogPages().includes(name) ? readFileSync(path.join(SKILL_DIR, `${name}.md`), "utf-8") : null;
+  if (!listCatalogPages().includes(name)) return null;
+  return readFileSync(path.join(SKILL_DIR, `${name}.md`), "utf-8").replace(FRONTMATTER, "");
 }

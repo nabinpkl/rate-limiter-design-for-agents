@@ -68,8 +68,11 @@ This step applies when any of these hold:
    `limit_req` is a leaky bucket, AWS API Gateway a token bucket, Cloudflare a
    sliding window approximation, Kong's open source plugin a fixed window.
    Where only windows are offered, prefer the sliding window counter. A fixed
-   window admits up to twice its limit across a window boundary (see the
-   `window-edge` scene).
+   window admits up to twice its limit across a window boundary, at every
+   boundary, to any client that times its requests for it. A sliding window
+   counter and a token bucket can also admit close to twice the limit in some
+   one-second span, but only to a client that was quiet just before (see the
+   `window-edge` scene). nginx `burst=N nodelay` admits N + 1 requests at once.
 7. **Treat edge limits as approximate.** Edges count per data center or per
    node, so the effective limit can be a multiple of the configured one. They
    protect servers. They never enforce a paid allowance or a spend cap.
@@ -132,7 +135,7 @@ confirmed from its documentation; check the dashboard, or keep the /64 and
 
 | Slug | Class | Met when | How an audit checks it |
 |---|---|---|---|
-| `edge-enforces-ip-limit` | `scale-or-attack-only` | The per-IP limit is configured at the CDN, WAF or gateway, not in the app process | Edge configuration in the repository (nginx, Envoy, Traefik, Gateway API, Terraform for a CDN). If the edge is configured outside the repository: cannot verify, and ask the owner for the rule |
+| `edge-enforces-ip-limit` | `scale-or-attack-only` | The per-IP limit is configured at the CDN, WAF or gateway, not in the app process, and every edge listener, host and location that proxies to the origin applies it | Edge configuration in the repository (nginx, Envoy, Traefik, Gateway API, Terraform for a CDN), every listener and location that proxies to the origin, including ones added for tests or measurement. If the edge is configured outside the repository: cannot verify, and ask the owner for the rule |
 | `origin-accepts-edge-only` | `standing-bypass` | The origin rejects traffic that did not come through the edge (private network or tunnel, mutual TLS, or at least the edge's IP ranges) | Compose or Kubernetes: the app has no published port or public Service. Cloud: security groups or firewall rules. Otherwise ask |
 | `client-ip-from-trusted-hop` | `standing-bypass` | The client address is the edge's own header or the forwarded-header entry counted from the right by the number of trusted proxies, believed only from a trusted peer, with ports and brackets parsed off; the leftmost entry is never used | Find the limiter's key function and the framework's proxy-trust setting (uvicorn `--forwarded-allow-ips`, Express `trust proxy`, Rails `trusted_proxies`, ASP.NET `ForwardedHeadersOptions`). `split(",")[0]` on the header is a miss |
 | `ipv4-mapped-normalized` | `blocks-legitimate-callers` | An IPv4-mapped IPv6 address is converted to IPv4 before any prefix is applied | The key function, on a server that listens on IPv6 with IPv4 accepted on the same socket |
@@ -159,28 +162,36 @@ Docker Compose: nginx 1.31.8 as the edge, a FastAPI app with one uvicorn
 worker, each limited to one CPU). One client floods `GET /public/ping` with 200
 connections for 20 seconds while a second client, from another address, sends
 10 requests per second. The limit is 20 requests per second per address with a
-burst of 40, so the most the flood can have admitted is 20 × 20 + 40 = 440.
+burst of 40. Over the span from the flood's first admitted request to its
+last, the most each placement can admit is:
 
-Run on 2026-11-15 on an Apple M2 Pro with Docker Desktop:
+- nginx: 1 + burst + rate × span, because `burst=40 nodelay` admits 41
+  requests at once;
+- the app's token bucket: capacity + rate × span, so 40 at once.
 
-| Where the flood was rejected | Flood requests | Flood admitted | App CPU | Edge CPU | Probe p50 | Probe p99 |
-|---|---|---|---|---|---|---|
-| No flood (baseline) | 0 | 0 | 1.2 s | 0.1 s | 3.6 ms | 23 ms |
-| At the edge | 353,634 | 440 | 1.8 s | 14.9 s | 1.0 ms | 41 ms |
-| In the app | 393,790 | 441 | 18.2 s | 12.0 s | 3.5 ms | 150 ms |
+Run on 2026-11-15 on an Apple M2 Pro with Docker Desktop (admitted span 19.999 s
+in both flooded runs):
+
+| Where the flood was rejected | Flood requests | Flood admitted | Bound | App CPU | Edge CPU | Probe p50 | Probe p99 |
+|---|---|---|---|---|---|---|---|
+| No flood (baseline) | 0 | 0 | | 1.0 s | 0.1 s | 3.4 ms | 10 ms |
+| At the edge | 376,485 | 440 | 440 | 1.3 s | 15.2 s | 1.3 ms | 58 ms |
+| In the app | 436,292 | 439 | 439 | 18.0 s | 11.7 s | 3.9 ms | 14 ms |
 
 What it shows:
 
-- Both placements held the limit: 440 and 441 admitted against a bound of
-  440 (the app's run lasted slightly longer than 20 seconds).
-- Rejecting in the app cost the app ten times the CPU (18.2 s against 1.8 s,
-  85% of its one CPU), and the legitimate probe's p99 latency rose from 41 ms
-  to 150 ms. All 140 probe requests succeeded in every mode.
-- The edge's own CPU rose instead (14.9 s), and the probe's p99 at the edge
-  (41 ms) is above the baseline (23 ms), because the local edge has one CPU
-  and the flood used most of it. The saving is real when the edge has more
-  capacity than the origin, which is the case for a CDN and usually for a
-  dedicated gateway tier. An edge on the same small host only moves the cost.
+- Both placements held the limit exactly: each admitted its bound.
+- Rejecting in the app cost the app fourteen times the CPU (18.0 s against
+  1.3 s, 86% of its one CPU). All 140 probe requests succeeded in every mode.
+- The edge's own CPU rose instead (15.2 s), because the local edge has one
+  CPU and the flood used most of it. The saving is real when the edge has
+  more capacity than the origin, which is the case for a CDN and usually for
+  a dedicated gateway tier. An edge on the same small host only moves the
+  cost.
+- Probe latency is not a stable result on this stack. In this run the p99 was
+  higher at the edge (58 ms) than in the app (14 ms); an earlier run the same
+  day had the reverse (41 ms at the edge, 150 ms in the app). CPU is the
+  number to read.
 
 ## Scenes
 

@@ -14,6 +14,22 @@ from ratelimit_ref.settings import Settings
 from ratelimit_ref.stores.memory import MemoryBucketStore
 
 EXEMPT_PATHS = frozenset({"/healthz"})
+MAX_REQUEST_ID_LENGTH = 128
+
+
+def header_text(raw: bytes | None) -> str | None:
+    """A header value as text. Latin-1 maps every byte, so a client that sends bytes
+    that are not UTF-8 gets the same parsing as anyone else instead of a 500 before
+    the limit runs: an unparseable forwarded entry is simply not an address."""
+    return raw.decode("latin-1") if raw is not None else None
+
+
+def request_id_of(raw: bytes | None) -> str:
+    """The edge's request ID when it is short printable ASCII, otherwise a new one."""
+    text = header_text(raw) or ""
+    if 0 < len(text) <= MAX_REQUEST_ID_LENGTH and text.isascii() and text.isprintable():
+        return text
+    return uuid.uuid4().hex
 
 
 class AppIpLimitMiddleware:
@@ -32,16 +48,15 @@ class AppIpLimitMiddleware:
             await self.app(scope, receive, send)
             return
         headers = dict(scope["headers"])
-        request_id = headers.get(b"x-request-id", b"").decode() or uuid.uuid4().hex
+        request_id = request_id_of(headers.get(b"x-request-id"))
         peer = scope["client"][0] if scope.get("client") else ""
-        forwarded = headers.get(b"x-forwarded-for")
         edge_value = headers.get(self.settings.client_ip_header.encode()) if self.settings.client_ip_header else None
         address = client_address(
             peer,
-            forwarded.decode() if forwarded else None,
+            header_text(headers.get(b"x-forwarded-for")),
             self.settings.trusted_proxy_count,
             self.settings.trusted_proxy_networks,
-            edge_value.decode() if edge_value else None,
+            header_text(edge_value),
         )
         if address is None:
             # empty-key-decided: a request with no trustworthy client address is refused, loudly.

@@ -8,12 +8,16 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 LIMIT_PER_MINUTE = 60
+# The edge's own address on the private network; only it may set CF-Connecting-IP.
+EDGE_ADDRESS = "172.30.0.2"
 app = FastAPI()
 hits: dict[str, list[float]] = defaultdict(list)
 
 
 def client_key(headers: dict[str, str], peer: str) -> str:
-    return str(ipaddress.ip_address(headers.get("cf-connecting-ip", peer)))
+    if peer == EDGE_ADDRESS and "cf-connecting-ip" in headers:
+        return str(ipaddress.ip_address(headers["cf-connecting-ip"]))
+    return str(ipaddress.ip_address(peer))
 
 
 @app.middleware("http")

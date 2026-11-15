@@ -23,16 +23,27 @@ def percentile(sorted_values: list[float], fraction: float) -> float | None:
 async def run(url: str, duration_s: float, concurrency: int, rate: float | None) -> dict:
     statuses: Counter[str] = Counter()
     latencies_ms: list[float] = []
+    # From the first admitted request's send to the last admitted response: the span
+    # a limit's bound (burst + rate x span) applies to. Requests in flight at the
+    # deadline finish after it, so this can be a little longer than duration_s.
+    admitted_span: list[float] = []
     deadline = time.monotonic() + duration_s
     timeout = aiohttp.ClientTimeout(total=10)
     connector = aiohttp.TCPConnector(limit=concurrency)
 
     async def one(session: aiohttp.ClientSession) -> None:
         started = time.perf_counter()
+        sent_at = time.monotonic()
         try:
             async with session.get(url) as response:
                 await response.read()
                 statuses[str(response.status)] += 1
+                if response.status == 200:
+                    done_at = time.monotonic()
+                    if not admitted_span:
+                        admitted_span[:] = [sent_at, done_at]
+                    admitted_span[0] = min(admitted_span[0], sent_at)
+                    admitted_span[1] = max(admitted_span[1], done_at)
         except (aiohttp.ClientError, TimeoutError) as error:
             statuses[type(error).__name__] += 1
             return
@@ -59,6 +70,7 @@ async def run(url: str, duration_s: float, concurrency: int, rate: float | None)
     return {
         "url": url,
         "duration_s": duration_s,
+        "admitted_span_s": round(admitted_span[1] - admitted_span[0], 3) if admitted_span else 0.0,
         "sent": sum(statuses.values()),
         "statuses": dict(statuses),
         "latency_ms": {"p50": percentile(latencies_ms, 0.5), "p95": percentile(latencies_ms, 0.95), "p99": percentile(latencies_ms, 0.99)},

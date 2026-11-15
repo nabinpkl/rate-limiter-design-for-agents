@@ -27,8 +27,10 @@ def test_socket_peer_behind_proxy_puts_everyone_in_one_bucket() -> None:
 
 def test_ipv6_full_address_gives_one_subscriber_many_keys() -> None:
     trap = load_trap("ipv6-full-address-key")
-    keys = {trap.client_key({"cf-connecting-ip": f"2001:db8:aa:bb01::{n:x}"}, "172.30.0.2") for n in range(50)}
+    keys = {trap.client_key({"cf-connecting-ip": f"2001:db8:aa:bb01::{n:x}"}, trap.EDGE_ADDRESS) for n in range(50)}
     assert len(keys) == 50
+    # Its only flaw is the IPv6 grouping: the edge header is believed from the edge alone.
+    assert trap.client_key({"cf-connecting-ip": "198.51.100.9"}, "203.0.113.5") == "203.0.113.5"
 
 
 def test_origin_port_is_published() -> None:

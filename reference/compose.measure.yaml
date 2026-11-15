@@ -1,0 +1,6 @@
+# Override for the measured run only (`just measure-edge`): adds the unlimited
+# pass-through listener on port 8081. Plain `docker compose up` never loads it.
+services:
+  edge:
+    volumes:
+      - ./nginx/measure-passthrough.conf:/etc/nginx/measure/measure-passthrough.conf:ro

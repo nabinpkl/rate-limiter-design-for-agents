@@ -30,7 +30,7 @@ def make_middleware() -> AppIpLimitMiddleware:
     return AppIpLimitMiddleware(passthrough, make_settings(), clock_ms=lambda: 1_000)
 
 
-def status_for(middleware: AppIpLimitMiddleware, client: str) -> int:
+def status_for(middleware: AppIpLimitMiddleware, client: str | bytes, request_id: bytes | None = None) -> int:
     sent: list[dict] = []
 
     async def send(message: dict) -> None:
@@ -42,7 +42,8 @@ def status_for(middleware: AppIpLimitMiddleware, client: str) -> int:
     scope = {
         "type": "http",
         "path": "/public/ping",
-        "headers": [(b"x-forwarded-for", client.encode())],
+        "headers": [(b"x-forwarded-for", client if isinstance(client, bytes) else client.encode())]
+        + ([(b"x-request-id", request_id)] if request_id is not None else []),
         "client": (EDGE, 50000),
     }
     asyncio.run(middleware(scope, receive, send))
@@ -79,3 +80,12 @@ def test_health_route_is_not_routed_by_the_edge() -> None:
 
     conf = (Path(__file__).resolve().parents[1] / "nginx" / "nginx.conf").read_text()
     assert "location = /healthz {\n            return 404;" in conf
+
+
+def test_forwarded_header_that_is_not_utf8_is_still_limited() -> None:
+    # nginx appends the real client address after whatever the client sent, so the
+    # rightmost entry is trustworthy even when the client's part is not text.
+    middleware = make_middleware()
+    statuses = [status_for(middleware, b"\xff, 198.51.100.4", request_id=b"\xfe\xff") for _ in range(45)]
+    assert statuses.count(200) == 40
+    assert statuses.count(429) == 5

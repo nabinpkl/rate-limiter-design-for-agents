@@ -1,5 +1,8 @@
-// Scene window-edge (ip-limit-at-the-edge): a fixed window admits up to twice its
-// limit across a window boundary; a sliding window counter and a token bucket do not.
+// Scene window-edge (ip-limit-at-the-edge). Over any one second, all three limits can
+// admit close to twice the limit in the worst case: a fixed window 2L, a sliding window
+// counter and a token bucket (capacity L, refill L per second) 2L - 1. What differs is
+// who gets it: a fixed window gives it at every boundary to traffic timed for it; the
+// other two only to a client that was quiet just before.
 
 import { poissonArrivals, seededRandom } from "../random.ts";
 import { takeTokens, type TokenBucketState } from "../token-bucket.ts";
@@ -29,6 +32,11 @@ function traffic(pattern: string, limit: number, seed: number): SceneRequest[] {
   return times.sort((a, b) => a - b).map((tMs) => ({ tMs, client: "client", group: "client", cost: 1 }));
 }
 
+// The most each lane can admit inside any span shorter than one second.
+export function worstCaseInOneSecond(laneId: string, limit: number): number {
+  return laneId === "fixed-window" ? 2 * limit : 2 * limit - 1;
+}
+
 function lane(id: string, label: string, levelMax: number, limit: number, decisions: LaneDecision[]): Lane {
   const admitted = decisions.filter((d) => d.allowed).length;
   return {
@@ -39,7 +47,7 @@ function lane(id: string, label: string, levelMax: number, limit: number, decisi
     decisions,
     summary: [
       { label: "Admitted", value: `${admitted} of ${decisions.length}` },
-      { label: "Most in any 1 s", value: `${maxAdmittedInSpan(decisions, WINDOW_MS)} (limit ${limit})` },
+      { label: "Most in any 1 s", value: `${maxAdmittedInSpan(decisions, WINDOW_MS)} (worst case ${worstCaseInOneSecond(id, limit)})` },
     ],
   };
 }
