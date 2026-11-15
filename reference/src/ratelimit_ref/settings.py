@@ -1,5 +1,10 @@
 """Every limit, address, count and size the reference app uses, read from the
-environment once at startup. Defaults match reference/nginx/edge.conf."""
+environment once at startup. Limit defaults match reference/nginx/nginx.conf.
+
+Proxy trust fails closed: with no configuration the app trusts no proxy and
+keys on the socket address. Trusting a proxy needs both TRUSTED_PROXY_COUNT and
+TRUSTED_PROXY_NETWORKS, the exact addresses of the proxies in front of the app
+(ip-limit-at-the-edge/client-ip-from-trusted-hop)."""
 
 import ipaddress
 import os
@@ -24,17 +29,15 @@ def _env_int(name: str, default: int) -> int:
     return int(os.environ.get(name, default))
 
 
-def _env_networks(name: str, default: str) -> list[Network]:
-    raw = os.environ.get(name, default)
+def _env_networks(name: str) -> list[Network]:
+    raw = os.environ.get(name, "")
     return [ipaddress.ip_network(part.strip()) for part in raw.split(",") if part.strip()]
 
 
 @dataclass(frozen=True)
 class Settings:
-    trusted_proxy_count: int = field(default_factory=lambda: _env_int("TRUSTED_PROXY_COUNT", 1))
-    trusted_proxy_networks: list[Network] = field(
-        default_factory=lambda: _env_networks("TRUSTED_PROXY_NETWORKS", "172.16.0.0/12,127.0.0.0/8")
-    )
+    trusted_proxy_count: int = field(default_factory=lambda: _env_int("TRUSTED_PROXY_COUNT", 0))
+    trusted_proxy_networks: list[Network] = field(default_factory=lambda: _env_networks("TRUSTED_PROXY_NETWORKS"))
     # The edge's own client-address header, for example cf-connecting-ip. Empty: use X-Forwarded-For.
     client_ip_header: str = field(default_factory=lambda: os.environ.get("CLIENT_IP_HEADER", "").lower())
 
@@ -48,3 +51,12 @@ class Settings:
         )
     )
     app_ip_limit_max_keys: int = field(default_factory=lambda: _env_int("APP_IP_LIMIT_MAX_KEYS", 100_000))
+
+    def __post_init__(self) -> None:
+        if self.trusted_proxy_count < 0:
+            raise ValueError("TRUSTED_PROXY_COUNT must be 0 or more")
+        if self.trusted_proxy_count > 0 and not self.trusted_proxy_networks:
+            raise ValueError(
+                "TRUSTED_PROXY_COUNT is set but TRUSTED_PROXY_NETWORKS is empty: list the exact "
+                "addresses of the proxies in front of the app, or every peer could forge its address"
+            )

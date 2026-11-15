@@ -12,7 +12,11 @@ services:
       - ./nginx/client_keys.js:/etc/nginx/njs/client_keys.js:ro
     ports:
       - "8080:8080"
-    networks: [public, origin]
+    networks:
+      public: {}
+      origin:
+        # The api trusts forwarded headers from this one address only.
+        ipv4_address: 10.89.0.2
     depends_on:
       api:
         condition: service_healthy
@@ -23,6 +27,8 @@ services:
     command: ["uvicorn", "ratelimit_ref.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--workers", "${API_WORKERS:-1}", "--no-access-log"]
     environment:
       APP_IP_LIMIT_ENABLED: "${APP_IP_LIMIT_ENABLED:-false}"
+      TRUSTED_PROXY_COUNT: "1"
+      TRUSTED_PROXY_NETWORKS: "10.89.0.2/32"
     networks: [origin]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
@@ -49,3 +55,8 @@ networks:
   public: {}
   origin:
     internal: true
+    ipam:
+      config:
+        - subnet: 10.89.0.0/24
+          # Other containers get addresses from the upper half, so the edge's address stays free.
+          ip_range: 10.89.0.128/25
