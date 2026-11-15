@@ -2,6 +2,7 @@
 
 import time
 import uuid
+from collections.abc import Callable
 
 from fastapi import FastAPI
 from pydantic import BaseModel
@@ -19,10 +20,12 @@ class AppIpLimitMiddleware:
     """Per-IP limit inside the app. It is here to be measured against the edge
     doing the same job: every rejection still costs this process a parsed request."""
 
-    def __init__(self, app: ASGIApp, settings: Settings) -> None:
+    def __init__(self, app: ASGIApp, settings: Settings, clock_ms: Callable[[], int] = lambda: time.monotonic_ns() // 1_000_000) -> None:
         self.app = app
         self.settings = settings
-        self.store = MemoryBucketStore(settings.app_ip_limit, settings.app_ip_limit_max_keys)
+        self.clock_ms = clock_ms
+        self.per_address = MemoryBucketStore(settings.app_ip_limit, settings.app_ip_limit_max_keys)
+        self.per_ipv6_56 = MemoryBucketStore(settings.app_ip_coarse_limit, settings.app_ip_limit_max_keys)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope["path"] in EXEMPT_PATHS:
@@ -44,16 +47,20 @@ class AppIpLimitMiddleware:
             # empty-key-decided: a request with no trustworthy client address is refused, loudly.
             await self._send(send, 400, *rejection_headers_and_body("client_address_unavailable", 0, request_id))
             return
-        now_ms = time.monotonic_ns() // 1_000_000
-        keys = [ip_limit_key(address)]
+        now_ms = self.clock_ms()
+        limits = [(self.per_address, ip_limit_key(address))]
         coarse = coarse_ip_limit_key(address)
         if coarse is not None:
-            keys.append(f"coarse:{coarse}")
-        for key in keys:
-            decision = self.store.take(key, now_ms)
-            if not decision.allowed:
-                await self._send(send, 429, *rejection_headers_and_body("rate_limited", decision.retry_after_ms, request_id))
-                return
+            limits.append((self.per_ipv6_56, coarse))
+        # All or nothing: a rejection by either limit charges neither.
+        evaluated = [(store, key, *store.evaluate(key, now_ms)) for store, key in limits]
+        rejected = [decision for _, _, decision, _ in evaluated if not decision.allowed]
+        if rejected:
+            retry_after_ms = max(decision.retry_after_ms for decision in rejected)
+            await self._send(send, 429, *rejection_headers_and_body("rate_limited", retry_after_ms, request_id))
+            return
+        for store, key, _, state in evaluated:
+            store.commit(key, state)
         await self.app(scope, receive, send)
 
     @staticmethod

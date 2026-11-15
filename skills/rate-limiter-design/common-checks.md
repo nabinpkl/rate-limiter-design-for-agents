@@ -118,7 +118,10 @@ Sources: [Resilience4j RateLimiterConfig.java at v2.4.0, 2026-03-14](https://git
 ## `health-and-internal-exempt`
 
 Health checks and internal callers are exempt or have their own limits. A
-load balancer whose health check gets a 429 removes a healthy instance.
+load balancer whose health check gets a 429 removes a healthy instance. An
+exempt route is reachable only from inside the private network: routed through
+the public edge, an exempt health check is an unlimited path to the origin that
+any caller can flood.
 
 ## `retry-jitter-and-limit-headers`
 

@@ -50,6 +50,14 @@ class Settings:
             period_ms=_env_int("APP_IP_LIMIT_PERIOD_MS", 1000),
         )
     )
+    # The looser second limit per IPv6 /56 (ip-limit-at-the-edge/ipv6-coarse-prefix-limit).
+    app_ip_coarse_limit: TokenBucketConfig = field(
+        default_factory=lambda: TokenBucketConfig(
+            capacity=_env_int("APP_IP_COARSE_LIMIT_BURST", 200),
+            refill_tokens=_env_int("APP_IP_COARSE_LIMIT_RATE", 100),
+            period_ms=_env_int("APP_IP_LIMIT_PERIOD_MS", 1000),
+        )
+    )
     app_ip_limit_max_keys: int = field(default_factory=lambda: _env_int("APP_IP_LIMIT_MAX_KEYS", 100_000))
 
     def __post_init__(self) -> None:
