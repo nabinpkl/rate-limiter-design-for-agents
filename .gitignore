@@ -24,3 +24,5 @@ build/
 
 # Layout sweep output
 site/frontend-layout-sweep-out/
+.vercel
+.env*

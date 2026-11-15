@@ -80,7 +80,10 @@ the same change as the code they run.
 - Trap fixtures in `reference/traps/` never name their own flaw; the expected
   findings are in `reference/traps/EXPECTED.md`, and `tests/test_traps.py`
   keeps each trap wrong.
-- The site is deployed only when the owner says so.
+- The site deploys from GitHub: Vercel project `rate-limiter-design-for-agents`
+  builds `site/` (with the skill folder beside it) on every push to `main`, and
+  production is https://rate-limiter-design-for-agents.vercel.app. A push to
+  `main` is a production deploy, so push only when the owner says so.
 
 ## Decisions
 
