@@ -5,18 +5,20 @@ Status: proposed, 2026-11-15
 ## Context
 
 The Python `limits` library provides fixed window, moving window and sliding
-window counter strategies on Redis. The reference implementation needs a
-weighted token bucket (S2, S5, S6), and part of its job is to show the
-mechanism a reader would otherwise take on trust.
+window counter strategies on Redis, and does not provide a token bucket. The
+reference implementation needs a token bucket with weighted cost (path steps
+P2 and P3) and one whose balance can go below zero (P5). Part of the
+reference's job is to show the mechanism a reader would otherwise take on
+trust.
 
 ## Decision
 
-The reference implementation contains its own token bucket in Python and in
-Lua. Blueprints still recommend `limits` for uniform-cost window limits in
-production, where the library's maintenance is checked at adoption time.
+The reference implementation has its own token bucket in Python and in Lua.
+Blueprints recommend `limits` for window limits where every request costs the
+same, with the library's maintenance checked when it is adopted.
 
 ## Consequences
 
-- The reference carries one Lua script that it must test and maintain.
-- The guide states both paths, so a reader does not take the reference code as
-  a recommendation to write their own limiter for every case.
+- The reference has one Lua script to test and maintain.
+- The P2 step file describes both options, so a reader does not take the
+  reference code as advice to write a limiter for every case.

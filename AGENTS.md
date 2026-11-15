@@ -6,37 +6,38 @@ Scope: [PRD.md](PRD.md). Design: [SPEC.md](SPEC.md).
 ## Commands
 
 All tasks run through the `justfile`. `just` lists them. Recipes are added in
-the same change as the code they run; v0 code does not exist yet, so the list
-is empty apart from `default`.
+the same change as the code they run.
 
 ## Single sources
 
-- Scenarios, algorithms, intake questions, the audit checklist and the
+- Path steps, the coverage map, intake questions, common checks and the
   blueprint template live only in `skills/rate-limiter-design/`
-  ([ADR 0001](docs/adr/0001-catalog-lives-inside-the-skill.md)). The guide and
-  the visualizer link to them and never restate them.
+  ([ADR 0001](docs/adr/0001-catalog-lives-inside-the-skill.md)). The site
+  renders those files and never restates them.
 - Algorithm behavior is defined by `vectors/*.json`
   ([ADR 0002](docs/adr/0002-shared-test-vectors.md)). A change to an algorithm
-  starts with a new or changed vector case, then the Python, Lua and
-  JavaScript implementations are updated until all three pass.
-- Numbers quoted in the guide come from the reference load test or the vectors.
-  A quoted number names the run or the case it came from.
+  starts with a vector case, then every implementation is updated until all
+  pass. Arithmetic is integer only.
+- A number quoted in a step file comes from that step's measured run, and the
+  step file gives the justfile recipe that reproduces it.
 
-## New scenarios
+## Path steps and listed situations
 
-1. Copy the section order from SPEC.md section 2.3 into
-   `skills/rate-limiter-design/scenarios/sN-<name>.md`.
-2. Give every must-have an ID (`SN-M1`, `SN-M2`) and add each one to
-   `audit-checklist.md` in the same change.
-3. Add the scenario's routing to `questions.md`.
-4. Add a row to the scenario table in README.md.
+- A path step is finished only with all six pieces: step file, vectors,
+  reference code, measured run, scene, trap fixture
+  ([ADR 0004](docs/adr/0004-path-of-slices-and-coverage-map.md)).
+- A situation that comes up and is not built gets an entry in
+  `coverage-map.md` (When, Changes, Reuse) in the same change. It is not
+  built thinly and not left unrecorded.
+- Promoting a listed entry to a step: write the step file, give every
+  must-have an ID (`P6-M1`), move the entry to the map's built table, and add
+  the routing to `questions.md`.
 
 ## Writing
 
 - Files in `skills/` are read by agents in other projects that have none of
-  this repository's context. Every reference must resolve from the file
-  itself: no "as discussed", no links to chat, no paths outside the skill
-  folder.
+  this repository's context. Every reference resolves from the skill folder:
+  no "as discussed", no links to chat, no paths outside the folder.
 - No em dashes. Use colons, commas or parentheses.
 - Headings are noun phrases.
 
@@ -44,11 +45,11 @@ is empty apart from `default`.
 
 - Python: package `ratelimit_ref` under `reference/src/`, absolute imports,
   pytest under `reference/tests/`.
-- Every limit, URL, port and threshold goes through `settings.py`.
-- Algorithms are pure functions of state, time and cost. Time is passed in,
-  never read inside the algorithm.
-- The visualizer has no build step and no dependencies.
-- Light, dark and system themes in any UI.
+- Every limit, URL, port, timeout and threshold goes through `settings.py`.
+- Algorithms are pure functions of state, time and cost. Time is passed in.
+- Site: `site/sim/` has no framework imports and is tested with Node's
+  built-in test runner. Light, dark and system themes.
+- The site is deployed only when the owner says so.
 
 ## Decisions
 

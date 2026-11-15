@@ -4,74 +4,73 @@ A guided design kit for rate limiting and quotas. For any API it answers three
 questions: which limiter does this system need, where should it run, and what
 must it get right?
 
-The kit is meant to be used in three ways:
+The kit builds the five most common situations completely and lists every
+other known situation in one place, with what it changes. An agent or a person
+whose case is not built finds that out from the list, with the considerations
+that apply.
+
+The kit is used in three ways:
 
 1. **As an agent skill.** An agent working in another codebase loads
-   `skills/rate-limiter-design/SKILL.md`. The skill asks a short set of intake
-   questions, maps the answers to one or more scenarios from its catalog, and
-   writes a blueprint the team can adopt. In audit mode the same skill reviews
-   an existing limiter against the scenario's must-have list.
-2. **As a system design deep dive.** `guide/` walks from a single process to a
-   distributed limiter: the algorithms, the choice of key (IP, user, tenant),
-   quotas, scaling stages, and where Docker and Kubernetes fit.
-3. **As a visualizer.** `viz/` runs the algorithms side by side on the same
-   traffic, so the differences are visible: how each handles a burst, the
-   fixed window letting through twice its limit at a window edge, and four
-   workers each keeping their own counter.
+   `skills/rate-limiter-design/SKILL.md`. In design mode the skill asks up to
+   eight intake questions, maps the answers to path steps and listed
+   situations, and writes a blueprint. In audit mode it checks an existing
+   limiter against each step's must-haves.
+2. **As a system design deep dive.** The five path steps, read in order, go
+   from one API behind a CDN to a distributed limiter, quotas and LLM token
+   budgets.
+3. **As a visualizer.** The site has an interactive scene for each step: a
+   fixed window admitting twice its limit, four workers each keeping their
+   own count, a store outage under three behaviors, and others.
 
-A reference implementation in `reference/` (FastAPI, Redis, Postgres, Docker
-Compose) runs the blueprints and produces the measured numbers the guide
-quotes.
+A reference implementation (FastAPI, Redis, Postgres and nginx in Docker
+Compose) runs each step and produces the measured numbers the steps quote.
 
 ## Status
 
-The project is at the planning stage. The scope for v0 and v1 is in
-[PRD.md](PRD.md) and the technical design is in [SPEC.md](SPEC.md). The
-folders `skills/`, `guide/`, `viz/` and `reference/` do not exist yet; the
-build order is in [docs/plans/v0.md](docs/plans/v0.md).
+Planning. The [coverage map](skills/rate-limiter-design/coverage-map.md) is
+written. The rest of the skill, `site/`, `vectors/` and `reference/` do not
+exist yet; the build order is in [docs/plans/v0.md](docs/plans/v0.md).
 
 ## Three separate problems
 
 Most rate limiting mistakes come from treating three different problems as one.
-The kit separates them first, because each one leads to a different design.
 
-| | IP rate limit | Per-user rate limit | Quota |
+| | IP rate limit | Per-identity rate limit | Quota |
 |---|---|---|---|
 | Question it answers | Is this source flooding us? | Is this caller going too fast right now? | Has this account used what it paid for? |
+| Protects | The server | Fairness between callers | The plan the customer bought |
 | Window | Seconds | Seconds to minutes | Day, month, billing period |
-| Key | IP address, before authentication | API key or user, after authentication | Tenant or account |
+| Key | IP address, before authentication | Verified API key or account | Tenant or account |
 | If its state is lost | Nothing of value is lost | A few seconds of counting reset | A billing error |
-| Where it runs | CDN, WAF or gateway | App middleware with Redis | App code with a database ledger |
-| Built or configured | Configured | A library or a small script | Written: it is business logic |
+| Where it runs | CDN, WAF or gateway | App with Redis | App with a database ledger |
+
+## The path
+
+| Step | Situation |
+|---|---|
+| P1 `ip-limit-at-the-edge` | One API. The edge rejects floods by IP before the app runs. Shared office and carrier IPs, IPv6, forwarded headers, direct access to the origin. |
+| P2 `identity-limit-one-server` | Limits per API key or account on one server with several workers or threads. |
+| P3 `distributed-limit` | Several instances or several APIs sharing limits through Redis, and what happens when Redis is slow or down. |
+| P4 `quota-ledger` | Rate limit against quota. A durable ledger, with hard and soft quotas. |
+| P5 `llm-token-budget` | Requests whose cost is known only after the response. |
+
+## Situations listed but not built
+
+The coverage map has an entry for each of these, among others: login and
+one-time codes, expensive endpoints, calls out to a rate-limited provider,
+organizations with many users, serverless functions, Kubernetes, several
+regions, one very large caller, one very popular resource, and load shedding.
 
 ## The agent pathway
 
 ```
-intake questions        ->  scenarios            ->  blueprint             ->  must-have list
-what is protected,          S1 public API,           key, layer, algorithm,     each item is
-who calls, the window,      S3 monthly quota,        store, fail mode,          checkable; audit
-cost per request,           S4 login endpoints,      response headers,          mode checks an
-topology, existing infra    ...                      metrics                    existing system
+intake questions   ->  path steps and        ->  blueprint            ->  audit
+what is protected,     listed situations         key, layer,              each must-have:
+who calls, window,     P2 + P4, plus             algorithm, store,        met, missed,
+cost, runtime,         "login is listed,         outage behavior,         not applicable,
+scale                  not built"                response, metrics        cannot verify
 ```
-
-One system often matches several scenarios. A typical SaaS API matches S1 at
-the edge, S2 in the app and S3 for billing, and the blueprint combines them in
-request order.
-
-## Scenarios planned for v0
-
-| ID | Scenario | What it protects |
-|---|---|---|
-| S1 | Public, unauthenticated endpoints | The service, from floods and scraping |
-| S2 | Authenticated API with plan tiers | Fairness between callers |
-| S3 | Usage quotas per billing period | Revenue and the plan contract |
-| S4 | Login, OTP and password reset | Accounts, from credential guessing |
-| S5 | Expensive endpoints (exports, reports) | Workers and the database, from heavy requests |
-| S6 | LLM-backed endpoints with token budgets | Upstream spend, where cost is known only after the call |
-| S7 | Calls out to a third-party API with its own limit | The integration, from the provider's 429s and bans |
-
-[PRD.md](PRD.md) lists what moves to v1, including multi-tenant fairness,
-multi-region budgets and load shedding.
 
 ## The skill in another project
 
@@ -81,10 +80,11 @@ Once v0 exists, the skill folder is self-contained: copy or symlink
 
 ## Documents
 
-- [PRD.md](PRD.md): who the kit is for, v0 and v1 scope, success criteria.
-- [SPEC.md](SPEC.md): the scenario format, the intake questions, the
-  algorithms, the visualizer, the reference implementation, and what was
-  deliberately left out.
+- [PRD.md](PRD.md): the problem, v0 scope, what comes after, success criteria.
+- [SPEC.md](SPEC.md): the design of each step, the skill, the vectors, the
+  site and the reference implementation.
+- [coverage-map.md](skills/rate-limiter-design/coverage-map.md): every known
+  situation and its status.
 - [AGENTS.md](AGENTS.md): conventions for working in this repository.
-- [docs/adr/](docs/adr/): decisions that shape the design, one per file.
+- [docs/adr/](docs/adr/): decisions, one per file.
 - [docs/plans/](docs/plans/): build plans.

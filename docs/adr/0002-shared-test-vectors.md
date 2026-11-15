@@ -1,26 +1,30 @@
-# ADR 0002: Shared test vectors keep three implementations in agreement
+# ADR 0002: Shared test vectors with integer arithmetic
 
 Status: proposed, 2026-11-15
 
 ## Context
 
-The algorithms run in three places: Python in the reference app, Lua inside
-Redis, and JavaScript in the visualizer, which must run in a browser without a
-server. Three implementations of one algorithm drift unless something checks
-them against each other.
+The token bucket runs in three places: Python in the reference app, Lua inside
+Redis, and TypeScript in the site, which runs in a browser without a server.
+Three implementations of one algorithm drift unless something checks them
+against each other. Floating-point arithmetic gives different results at
+boundaries in the three languages.
 
 ## Decision
 
-`vectors/<algorithm>.json` holds cases with explicit times in milliseconds,
-costs and expected results. Every implementation is a pure function of state,
-time and cost, and each implementation's test suite runs every case in the
-file. The Lua script is tested against a real Redis by passing the time as an
-argument in test mode only.
+`vectors/<algorithm>.json` has cases made of operations with explicit times in
+whole milliseconds, costs, and expected results. Every implementation is a
+pure function of state, time and cost, uses integers only (tokens in
+thousandths of a token), and runs every case in its own test suite: pytest for
+Python and Lua, Node's built-in test runner for TypeScript. The Lua script is
+tested inside a running Redis and takes the time as an argument only when
+loaded with a test flag.
 
 ## Consequences
 
-- A change to an algorithm starts with a vector case, and all three test suites
-  fail until all three implementations agree.
-- The Lua script needs a test-only path for an injected time, because
-  production reads Redis `TIME`. That path is the one difference between test
-  and production, and it is limited to the time source.
+- A change to an algorithm starts with a vector case, and every test suite
+  fails until every implementation agrees.
+- The test flag is the one difference between the tested script and the
+  production script, and it changes only where the time comes from.
+- Limits are expressed as whole tokens per period, which integer arithmetic
+  requires.

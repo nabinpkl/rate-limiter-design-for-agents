@@ -1,153 +1,124 @@
 # PRD: rate-limiter-design-for-agents
 
-Status: draft, 2026-11-15. The v0 scope below is waiting for the owner's
-approval before the build starts.
+Status: draft 2, 2026-11-15. Draft 2 cuts v0 to a five-step path and adds the
+coverage map.
 
-This document holds intent and scope. The technical design for everything
-named here is in [SPEC.md](SPEC.md).
+This document has intent and scope. The technical design is in
+[SPEC.md](SPEC.md).
 
 ## Problem
 
 Every new API reaches the same point: it needs rate limiting, and the design is
-redone from memory. The recurring failures are known and repeat across
-projects:
+redone from memory. The same failures repeat across projects:
 
-- an in-memory limiter run under several workers, which multiplies the real
-  limit by the worker count;
-- every request keyed by the load balancer's IP, so all users share one bucket;
-- a monthly quota kept only in Redis, so a failover changes what customers are
-  billed;
-- a login limiter that locks accounts, which lets an attacker lock out any user
-  they can name;
-- "we have Kubernetes autoscaling" offered as a replacement for a limiter, when
-  autoscaling raises the cost of abuse instead of blocking it.
+- an in-memory limiter run under several workers, which multiplies the limit
+  by the worker count;
+- every request keyed by the load balancer's IP, so all users share one
+  bucket;
+- a limiter keyed on an unverified header, which gives every random value a
+  fresh bucket;
+- a monthly quota kept only in Redis, so a failover changes what customers
+  are billed;
+- "we have Kubernetes autoscaling" offered as a replacement for a limiter,
+  when autoscaling adds capacity for an abusive caller instead of blocking it.
 
-An agent designing for a new system has the same gaps unless it is given a
-structured path: the questions to ask, the scenario each answer leads to, and
-the must-haves for that scenario.
+A second problem appears as soon as someone tries to write the design down:
+the situations multiply. Login endpoints, serverless functions, one very large
+customer, several regions and LLM costs each change the design, and their
+combinations are too many to build. A kit that covers a few and is silent
+about the rest leaves an agent guessing whether its situation is covered.
 
-## Readers and users
+## Approach
+
+1. **A path, built completely.** Five steps in the order most systems meet
+   them. Each step is finished end to end before the next one starts.
+2. **A coverage map for everything else.** Every other known situation gets a
+   short entry: when it applies, what it changes, and which built parts still
+   apply. "Known and deliberately not built" is recorded, so an agent can say
+   so instead of guessing, and the entry is the starting point when the
+   situation is built later.
+
+## Users
 
 1. **A coding agent designing for another system.** It loads the skill, asks
    the intake questions, and writes a blueprint into that project.
-2. **A coding agent auditing an existing limiter.** It loads the same skill in
-   audit mode and reports which must-haves are met, missed or not applicable,
-   with file and line evidence.
-3. **An engineer learning the topic.** The engineer reads the guide and uses
-   the visualizer to see how the algorithms differ.
-4. **The owner, starting the next project.** The owner skips the research and
-   starts from a blueprint.
-
-## Goals
-
-1. An agent with no prior context produces an adoptable blueprint for a new
-   system in one session, asking no more than eight intake questions.
-2. Audit mode finds the known traps in an existing implementation and cites
-   the code for each.
-3. A reader sees, in the visualizer, how each algorithm treats the same
-   traffic, without running anything locally.
-4. Every number the guide quotes comes from the reference implementation's
-   load test or the shared test vectors, not from memory.
+2. **A coding agent auditing an existing limiter.** It reports each must-have
+   as met, missed, not applicable or not verifiable from the code.
+3. **A person learning the topic.** The person reads the path on the site and
+   uses the scenes to see how the designs behave.
+4. **The owner, starting the next project.** The owner's backends are Python
+   services and the frontends are Next.js on Vercel.
 
 ## v0 scope
 
-### Skill and scenario catalog
+### The five path steps
 
-- `SKILL.md` with two modes, design and audit.
-- The intake question set, with the branch each answer takes.
-- Seven scenarios, S1 to S7, each with signals, blueprint, numbered
-  must-haves, trade-offs, traps and the scenarios it combines with:
-  1. S1 public, unauthenticated endpoints;
-  2. S2 authenticated API with plan tiers;
-  3. S3 usage quotas per billing period;
-  4. S4 login, OTP and password reset;
-  5. S5 expensive endpoints;
-  6. S6 LLM-backed endpoints with token budgets;
-  7. S7 calls out to a third-party API with its own limit.
-- One file per algorithm: fixed window, sliding window log, sliding window
-  counter, token bucket, leaky bucket (as a queue), concurrency limit.
-- An audit checklist built from the scenarios' must-haves.
-- A blueprint output template, so blueprints from different projects have the
-  same sections.
+| Step | Situation |
+|---|---|
+| P1 `ip-limit-at-the-edge` | One API. The edge rejects floods by IP. Why the app should not, and the problems with IPs: shared addresses, IPv6, forwarded headers, direct access to the origin. |
+| P2 `identity-limit-one-server` | Limits per API key or account on one server. Verified identity, atomic counting across workers and threads, plan tiers, weighted cost. |
+| P3 `distributed-limit` | Several instances or several APIs. Redis as a dependency: one clock, timeouts, store outages, eviction, several limits on one request. |
+| P4 `quota-ledger` | Rate limit against quota. A durable ledger, hard and soft quotas, retries charged once. |
+| P5 `llm-token-budget` | Cost known only after the response. Token rate and token quota, the overshoot bound, streams. |
 
-### Guide
+Each step delivers six pieces: the step file with numbered must-haves, test
+vectors for any new algorithm, reference code, a measured run, a scene on the
+site, and a trap fixture for the audit.
 
-Chapters for a human reader:
+### Around the steps
 
-1. three problems: IP rate limit, per-user rate limit, quota;
-2. the algorithms, each linked to its visualizer scene;
-3. keys and identity: client IP behind proxies, IPv6 prefixes, API keys,
-   tenants;
-4. quotas as a ledger;
-5. scaling stages from one process to Redis Cluster;
-6. Docker, Kubernetes and the gateway: where each layer runs.
+- The coverage map (written; see
+  [coverage-map.md](skills/rate-limiter-design/coverage-map.md)).
+- The skill: `SKILL.md` with design and audit modes, the eight intake
+  questions, the common checks, the method for choosing the numbers, and the
+  blueprint template.
+- The site: Next.js on Vercel, one page per step with its scenes, and the
+  coverage map as a page.
+- The reference implementation: FastAPI, Redis, Postgres and nginx in Docker
+  Compose.
 
-### Visualizer
+## After v0
 
-- A static page with no build step and light, dark and system themes.
-- The five request-rate algorithms (fixed window, sliding window log, sliding
-  window counter, token bucket, leaky bucket) run side by side on one traffic
-  pattern.
-- Traffic patterns: steady, burst, window-edge burst, ramp, seeded random.
-- Scenes: algorithms compared, the window-edge double, the multi-worker trap,
-  weighted cost.
-- Each scene addressable by URL, so the guide and blueprints can link to it.
+Listed entries are built in the order the coverage map gives them. The first
+candidates are:
 
-### Reference implementation
+1. `login-otp-reset`;
+2. `expensive-endpoints`;
+3. `outbound-third-party`;
+4. `serverless-functions`, as a worked example on Vercel;
+5. `kubernetes`, as one worked gateway example;
+6. `hot-key`, with token leases.
 
-- FastAPI app, Redis and Postgres in Docker Compose.
-- Endpoints for S1, S2, S3, S4 and S5.
-- A token bucket in-process and in Redis (Lua), both checked against the same
-  test vectors as the visualizer.
-- A Postgres quota ledger that counts successful requests.
-- A load test that shows the multi-worker trap (in-process limiter, four
-  workers) and the Redis fix, and reports the numbers.
-
-## v1 scope
-
-- S8 multi-tenant fairness: limits per organization and per user, with
-  priority between them.
-- Multi-region budgets: a share of the limit per region, with asynchronous
-  counter sync and a stated overshoot bound.
-- Token leases for hot keys at large scale, in the reference implementation
-  and as a visualizer scene that shows the overshoot.
-- GCRA as a seventh algorithm.
-- Load shedding based on server health, as a separate concern from caller
-  limits.
-- One worked gateway example: Envoy Gateway `BackendTrafficPolicy` on
-  Kubernetes, local plus global.
-- Reference endpoints for S6 and S7 against fake upstreams.
-- A sample application with seeded traps, used to test audit mode on every
-  change to the catalog.
-- Packaging the skill as an installable plugin.
+An entry is promoted to a path step only with all six pieces.
 
 ## Non-goals
 
-These are product decisions. The technical reasons and the topics left out on
-purpose are in [SPEC.md](SPEC.md#deliberately-omitted).
-
-- Billing and invoicing. The ledger stops at "used and limit".
+- Invoicing and payment. The ledger stops at "used and limit".
 - Network-layer DDoS mitigation and bot detection.
-- Reference implementations in languages other than Python.
+- Reference code in languages other than Python (the site's simulation is
+  TypeScript).
+- A design for every combination of situations. The coverage map names each
+  situation; it does not design each one.
 
 ## Success criteria for v0
 
-1. Design-mode dry run: given a sample app description, the skill produces a
-   blueprint covering every section of the blueprint template, after eight
-   questions or fewer.
-2. Audit-mode dry run: given code containing the five traps listed under
-   Problem, the audit reports all five with file and line.
-3. The Python, Lua and JavaScript token buckets pass the same vector file.
-4. The load test shows the in-process limiter at four workers admitting about
-   four times its limit, and the Redis limiter admitting within its limit plus
-   one burst.
-5. The visualizer renders each scene at phone and desktop widths in light and
-   dark themes without overlap or horizontal scroll.
+1. Design mode, run by an agent that has only the skill folder and a sample
+   app description, produces a blueprint with every section of the template
+   after eight questions or fewer.
+2. Design mode on a sample that includes a listed situation (a login
+   endpoint) states that the kit does not cover it and quotes the coverage
+   map entry.
+3. Audit mode on `reference/traps/` reports every trap fixture with file and
+   line, and reports the edge configuration as not verifiable from the code.
+4. The Python, Lua and TypeScript token buckets pass the same vector files.
+5. Each step's measured run meets the bound stated in its step file, and the
+   numbers in the step file come from that run.
+6. Each scene renders at phone and desktop widths in light and dark themes
+   without overlap or horizontal scroll.
 
 ## Open questions
 
-1. Install path for other projects: copy or symlink in v0. A plugin in v1 if
-   copying turns out to drift.
-2. Whether the blueprint the skill writes goes to the target project's
-   `docs/` folder or to a location the target's AGENTS.md names. Default:
-   follow the target's AGENTS.md, else `docs/rate-limiting.md`.
+1. How other projects install the skill: copy or symlink for now, a plugin if
+   copies drift.
+2. Publishing the site to Vercel makes it public. It is deployed only when
+   the owner says so.

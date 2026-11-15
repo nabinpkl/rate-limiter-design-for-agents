@@ -1,188 +1,283 @@
 # SPEC: rate-limiter-design-for-agents
 
-Status: draft, 2026-11-15. It covers the v0 scope in [PRD.md](PRD.md) and marks
-v1 items where the design has to leave room for them.
+Status: draft 2, 2026-11-15. It covers the v0 scope in [PRD.md](PRD.md).
+Draft 2 replaces the seven parallel scenarios of draft 1 with a five-step path
+built one step at a time, and moves every situation that is not built into the
+[coverage map](skills/rate-limiter-design/coverage-map.md).
 
-## 1. Components and their single sources
+## 1. Parts and their single sources
 
-The kit has four parts. Each fact has one home, and the other parts link to it.
-
-| Part | Folder | Holds | Reads from |
+| Part | Folder | Has | Reads from |
 |---|---|---|---|
-| Skill and catalog | `skills/rate-limiter-design/` | Intake questions, scenarios, algorithms, audit checklist, blueprint template | Itself (it must work when copied elsewhere) |
-| Guide | `guide/` | The narrative deep dive | Links to catalog files and visualizer scenes |
-| Visualizer | `viz/` | The interactive simulation | `vectors/` for algorithm correctness |
-| Reference implementation | `reference/` | Running code and the load test | `vectors/` for algorithm correctness |
+| Skill and catalog | `skills/rate-limiter-design/` | The coverage map, intake questions, path steps, common checks, blueprint template | Itself only, because the folder is copied into other projects |
+| Site | `site/` | A page per path step with its interactive scenes | The catalog's Markdown files and `vectors/` |
+| Reference implementation | `reference/` | Running code, trap fixtures and the measured runs | `vectors/` |
+| Test vectors | `vectors/` | Cases that every implementation of an algorithm must pass | Nothing |
 
-`vectors/` holds test cases that all three algorithm implementations (Python,
-Lua, JavaScript) must pass. See [ADR 0001](docs/adr/0001-catalog-lives-inside-the-skill.md)
-and [ADR 0002](docs/adr/0002-shared-test-vectors.md).
+There is no separate guide. The path steps, read in order on the site with
+their scenes, are the deep dive ([ADR 0005](docs/adr/0005-site-renders-the-catalog.md)).
 
-Planned tree for v0:
+Planned tree:
 
 ```
 skills/rate-limiter-design/
   SKILL.md
+  coverage-map.md            (exists)
   questions.md
+  common-checks.md
+  choosing-the-numbers.md
   blueprint-template.md
-  audit-checklist.md
-  scenarios/s1-public-endpoints.md ... s7-outbound-third-party.md
-  algorithms/fixed-window.md ... concurrency-limit.md
-guide/
-  01-three-problems.md ... 06-docker-kubernetes-gateway.md
-viz/
-  index.html  styles.css  sim/*.js  scenes/*.js
+  steps/p1-ip-limit-at-the-edge.md ... p5-llm-token-budget.md
+site/                         Next.js app, deployed to Vercel
+  app/  sim/  scenes/
 vectors/
-  token-bucket.json  fixed-window.json  sliding-window-counter.json ...
+  token-bucket.json  token-bucket-debt.json  fixed-window.json
+  sliding-window-counter.json
 reference/
-  pyproject.toml  compose.yaml
-  src/ratelimit_ref/...
-  tests/  loadtest/
+  pyproject.toml  compose.yaml  nginx/
+  src/ratelimit_ref/  tests/  loadtest/  traps/
 ```
 
-## 2. Skill
+## 2. The path
 
-### 2.1 Modes
+v0 builds five steps. A step is finished only when all six of its pieces
+exist: the step file with numbered must-haves, vectors for any new algorithm,
+the reference code, a measured run, a scene on the site, and a trap fixture
+that the audit must catch.
 
-- **Design mode.** Input: a target system (its code, or a description). The
-  skill reads what it can from the code first (framework, worker count,
-  deployment files, existing Redis or database, auth), asks only the intake
-  questions the code did not answer, matches scenarios, and writes a blueprint
-  from `blueprint-template.md`.
-- **Audit mode.** Input: a codebase with a limiter. The skill infers the
-  scenarios from the code and routes, then checks each must-have from
-  `audit-checklist.md` and reports each as met, missed or not applicable, with
-  file and line. It does not change code unless asked.
-
-`SKILL.md` stays short: the two procedures and links to the other files, loaded
-when a step needs them. It is written for a reader that has none of this
-repository's context.
-
-### 2.2 Intake questions
-
-Eight questions at most. The code answers some of them, and the skill asks only
-the rest. Each answer either selects scenarios or sets a blueprint field.
-
-| # | Question | Answer leads to |
-|---|---|---|
-| Q1 | What is being protected? (several allowed) | Floods or scraping: S1. Fairness between callers: S2. A plan's allowance per period: S3. Credentials: S4. Heavy work per request: S5. LLM spend: S6. A provider's limit on our outbound calls: S7. |
-| Q2 | Who is the caller? | Anonymous: key by IP (S1, S4). API key or user: key by that ID (S2, S3). An organization with many users: S8 in v1, with per-user limits in v0. |
-| Q3 | What window does the limit have? | Seconds to minutes: a rate limiter with expiring state. Day or month: a quota ledger (S3). |
-| Q4 | Does each request cost the same? | Yes: cost 1. A known weight per route: weighted token bucket. Known only after the response: reserve, then settle (S3, S6). |
-| Q5 | How many processes, instances and regions run the service? | One process: in-memory is acceptable for development only. More than one: shared store. More than one region: per-region budgets (v1). |
-| Q6 | What already exists? (CDN or WAF, gateway, Kubernetes, Redis, Postgres) | Places S1 at the edge if a CDN or WAF exists. Chooses the store. Sets whether a gateway carries the route-level caps. |
-| Q7 | Which is worse, a wrongly rejected request or a request let through over the limit? | Rejected is worse: fail open, approximation accepted. Let through is worse: fail closed, exact counting. Set per route. |
-| Q8 | Who changes limits, and how often? | Engineers, rarely: a config file. Product or sales, often, with per-customer overrides: a database table. |
-
-### 2.3 Scenario file format
-
-Every scenario file has the same sections, in this order, so the skill and the
-audit can rely on them:
-
-1. **ID and name.**
-2. **Protects.** One sentence.
-3. **Signals.** Intake answers and code patterns that select this scenario.
-4. **Blueprint.** The fields below, each with the default and the answer that
-   changes it:
-   - key (and how it is derived);
-   - layer (edge, gateway, app, worker);
-   - algorithm (linked to its algorithm file);
-   - store (none, process memory, Redis, Postgres);
-   - limit shape (rate and burst, or allowance per period, or concurrency);
-   - cost model;
-   - fail mode when the store is unavailable;
-   - response (status code, `Retry-After`, rate limit headers);
-   - metrics and alerts.
-5. **Must-haves.** Numbered, each one checkable in code or config. The audit
-   checklist is built from these, by ID (`S4-M3`).
-6. **Trade-offs.** How each intake answer changes the blueprint.
-7. **Traps.** Failures seen in practice, each with the symptom it produces.
-8. **Combines with.** Other scenarios that usually apply together, and the
-   order the checks run in.
-9. **Visualizer scene.** A link, where one exists.
-
-### 2.4 Scenario summaries for v0
-
-The full content is written in the scenario files. These summaries fix the
-design direction.
-
-| ID | Key | Layer | Algorithm | Store | Fail mode |
-|---|---|---|---|---|---|
-| S1 public endpoints | Client IP, IPv6 grouped by /64 | Edge, app only as a fallback | Fixed window or token bucket | Edge-managed, or Redis | Open |
-| S2 plan tiers | API key or user ID | App | Token bucket | Redis | Open, with an alert |
-| S3 quotas | Tenant and billing period | App | Ledger counter | Postgres | Closed for hard quotas, open for soft |
-| S4 auth endpoints | Account, IP, and the account and IP pair | App | Sliding window counter, with increasing delay | Redis | Closed |
-| S5 expensive endpoints | API key | App or worker queue | Concurrency limit plus weighted token bucket | Redis | Closed |
-| S6 LLM token budgets | API key or tenant | App | Token bucket in tokens per minute, plus requests per minute | Redis, with S3 for the monthly budget | Closed |
-| S7 outbound third-party | The provider account (one key shared by all instances) | Client side, before the call | Token bucket set below the provider's limit, plus a queue | Redis | Wait and retry, never drop |
-
-Design points that differ from the common default, recorded here because the
-scenario files depend on them:
-
-1. **S3 counts successes.** A request reserves its cost, then commits it on
-   success or refunds it on failure. A 5xx does not use up a customer's quota.
-2. **S3 uses Postgres as the source of truth.** One conditional `UPDATE ... WHERE
-   used + cost <= quota RETURNING used` performs the check and the increment.
-   Redis may cache the counter only once one row is measurably hot, and the
-   ledger stays authoritative.
-3. **S4 does not lock accounts.** A lockout lets anyone who knows a username
-   deny that user access. S4 slows attempts per account and blocks per IP and
-   per account and IP pair instead. Responses are identical for unknown and
-   known accounts.
-4. **S5 limits concurrency first.** A rate limit of 10 per minute still allows
-   10 exports running at once. The concurrency limit bounds work in flight; the
-   rate limit bounds how often.
-5. **S6 cannot know the cost up front.** It reserves an estimate (the request's
-   `max_tokens` or a per-route default) and settles to the actual token count
-   after the response, including streamed responses that end early.
-6. **S7 is shaping, not policing.** The caller is our own code, so a request
-   over the limit waits in a queue. It is dropped only when the queue's wait
-   would exceed the caller's deadline. A `Retry-After` from the provider
-   overrides the local bucket.
-
-### 2.5 Audit checklist
-
-Built from every scenario's must-haves, plus checks that apply to any limiter:
-
-1. The limiter's state is shared by every process that serves the route
-   (worker count and replica count read from deployment files).
-2. The read and the write are one atomic operation (a Lua script or a single
-   SQL statement, not a GET followed by a SET).
-3. The timestamp comes from one clock: Redis `TIME` or the database, not each
-   instance's clock.
-4. Every key expires, or the in-memory map is bounded.
-5. The client IP is read from a forwarded header only when the request came
-   through a trusted proxy.
-6. The fail mode when the store is unavailable is explicit per route and is
-   counted in a metric.
-7. A rejected request gets 429 (or 402 or 403 where the scenario says so),
-   `Retry-After`, and rate limit headers.
-8. Limits come from config or a database, not literals in route code.
-9. Health checks and internal calls are exempt.
-10. Rejections are counted per key and per route in metrics.
-
-## 3. Algorithms
-
-Each algorithm file has: how it works, the state it keeps per key, burst
-behavior, its failure case, its Redis cost, and when a scenario picks it.
-
-| Algorithm | Per-key state | v0 visualizer | v0 reference |
+| Step | Reference code | Measured run | Scene |
 |---|---|---|---|
-| Fixed window | Counter and window start | Yes | Yes |
-| Sliding window log | Every timestamp in the window | Yes | No (shown to explain why it is avoided) |
-| Sliding window counter | Two counters | Yes | Yes (S4) |
-| Token bucket | Tokens and last refill time | Yes | Yes, in-process and Redis |
-| Leaky bucket as a queue | Queue and drain rate | Yes | Yes (S7 in v1) |
-| Concurrency limit | Count of requests in flight, with leases | No (v1 scene) | Yes (S5) |
-| GCRA | One timestamp | v1 | v1 |
+| P1 `ip-limit-at-the-edge` | nginx in front of the app as the local edge; trusted client IP in the app | A flood rejected at nginx against the same flood rejected in the app: app CPU time and latency of legitimate requests | `window-edge`, `shared-ip` |
+| P2 `identity-limit-one-server` | Verified API key, plan cache, token bucket in process and in a local Redis | Four workers with the in-process bucket against four workers with the shared bucket: requests admitted | `multi-worker` |
+| P3 `distributed-limit` | Lua script with the Redis clock, timeout, three behaviors for a store outage, a second API that shares a limit | Redis stopped during a run, once per outage behavior | `store-outage` |
+| P4 `quota-ledger` | Postgres ledger with hard and soft quotas | Concurrent charges at the limit: no overshoot for hard, recorded overage for soft; a retried request charged once | `rate-vs-quota` |
+| P5 `llm-token-budget` | A fake streaming LLM upstream, charge after the response | Overshoot against the stated bound; a client that disconnects mid-stream is still charged | `unknown-cost` |
 
-Token bucket is the default where a scenario has no reason to choose another:
-it allows bursts up to a stated capacity, then a steady rate, and it supports
-weighted costs.
+Everything else is listed, not built, in the coverage map.
 
-### 3.1 Test vectors
+## 3. Step designs
 
-Format of `vectors/<algorithm>.json`:
+Each step file has these sections, in this order: situation, signals (intake
+answers and code patterns that select the step), blueprint, must-haves
+(numbered `P2-M1`, each one checkable in code or config), traps (each with the
+symptom it produces), measured result, scene link, and the listed entries from
+the coverage map that most often come next.
+
+The designs below fix the direction. The step files have the full text.
+
+### 3.1 P1 `ip-limit-at-the-edge`
+
+- **Layer.** The CDN, WAF or gateway. A flood rejected in the app still costs
+  a connection, request parsing and a worker for each rejection, so the app
+  spends its CPU on the traffic it is refusing. The measured run shows the
+  difference.
+- **Client IP.** With a proxy in front, the socket address is the proxy.
+  The client IP comes from the forwarded header, counted from the right by
+  the number of trusted proxies, or from the edge's own header (for example
+  Cloudflare's `CF-Connecting-IP`). The leftmost entry is set by the client
+  and is never trusted.
+- **Origin access.** The origin accepts traffic only from the edge. Without
+  this, an attacker calls the origin directly and the edge limit does nothing.
+- **Shared IPs.** An office, a university or a mobile carrier puts many users
+  behind one IPv4 address, so the IP limit is set high enough for a shared
+  address and requests with a verified identity are not counted against it.
+  The per-identity limit (P2) is the strict one.
+- **IPv6.** One subscriber controls a whole /64, so IPv6 addresses are
+  grouped by /64.
+- **Algorithm.** Whatever the edge provides, usually a fixed window or a
+  sliding window counter. The `window-edge` scene shows a fixed window
+  admitting up to twice its limit across a boundary.
+- **Reference.** nginx `limit_req` runs in Compose as the local edge. A
+  Cloudflare rule is described in the step file and is not verified against a
+  live account.
+- **Limit of the step.** An IP limit stops one noisy source. It does not stop
+  an attacker with many IPs (coverage map: `distributed-sources`).
+
+### 3.2 P2 `identity-limit-one-server`
+
+- **Key.** The verified identity, never a raw header value. A limiter keyed on
+  an unverified `x-api-key` header gives a fresh bucket to every random value.
+- **Order of checks.** (1) A cheap per-IP check before authentication.
+  (2) Key lookup through a short-lived cache of key to plan, so a flood does
+  not reach Postgres on every request. (3) A limit on failed key lookups per
+  IP. (4) The per-identity token bucket.
+- **Counting.** The read, the decision and the write are one atomic step,
+  shared by every worker and thread. An in-process bucket under four workers
+  admits four times the limit. An in-process bucket used from threads (sync
+  route handlers run in a thread pool) loses updates without a lock.
+- **Algorithm.** Token bucket: capacity for bursts, a refill rate, and a cost
+  per request so that heavy routes cost more.
+- **Store.** A Redis on the same server is enough at this step. Its script is
+  the one P3 hardens.
+- **Limits.** From the plan, read from config or the database, never literals
+  in route code.
+- **Response.** 429 with `Retry-After` and the rate limit headers (see common
+  checks).
+
+### 3.3 P3 `distributed-limit`
+
+- **Clock.** The script reads Redis `TIME`. Instance clocks drift. Elapsed
+  time has a floor of zero, because the clock can step back after a failover
+  and would otherwise remove tokens.
+- **Timeout.** The Redis call has a short client timeout (default 50 ms). A
+  slow store counts as a store outage; without a timeout it slows every
+  request and triggers nothing.
+- **Store outage.** One of three behaviors is chosen per route, and each
+  occurrence is counted in a metric:
+  1. open: admit the request (public reads);
+  2. closed: reject the request (routes where one extra request costs money);
+  3. local fallback: a strict in-process bucket per instance, sized as the
+     limit divided by the expected instance count (the default for most
+     routes).
+- **Redis instance.** Dedicated to limiting, or at least never shared with a
+  cache that evicts keys under memory pressure: eviction resets counters
+  without any error.
+- **Expiry.** Every key expires after its full refill time plus a margin.
+- **State loss.** A failover loses recent writes and partly refills buckets.
+  This is accepted for rate limits and is the reason quotas do not live here.
+- **Several limits on one request.** All limits are checked and consumed in
+  one script call, all or nothing, so a rejection by one limit does not
+  consume from another. Limits kept in different stores are checked cheapest
+  first, and a later rejection refunds the earlier ones.
+- **Several APIs.** A limit that spans services uses a shared key prefix; a
+  limit private to one service includes the service name in the key.
+- **Metrics.** Labels are route, plan and outcome. The caller's key goes in
+  logs, never in a metric label, because one label value per caller exhausts
+  the metrics system.
+
+### 3.4 P4 `quota-ledger`
+
+Rate limit and quota are two systems. The rate limiter protects the server,
+keeps approximate state that may be lost, and lives in Redis. The quota
+enforces what the customer bought, must survive a failover, and lives in
+Postgres.
+
+- **Tables.** `usage_counter (tenant, period, used)` and `usage_event
+  (tenant, period, idempotency_key, cost, kind, request_id, at)` with a unique
+  index on tenant and idempotency key. The events are the audit record; the
+  counter is their running total.
+- **Charge.** One short transaction, separate from the request's own work:
+  insert the event, then update the counter. The transaction never stays open
+  while the request runs, or the tenant's row is locked for the whole request.
+- **Retries.** A client that repeats a request with the same idempotency key
+  hits the unique index and is not charged again.
+- **Failures.** The charge happens before the work. If the work fails, a
+  refund event reverses it. A crash between the two leaves the customer
+  charged for one failed request; the event shows it, and the reconciliation
+  job that would correct it is listed, not built
+  (`quota-periods-and-credits`).
+- **Period.** Calendar month in UTC. A charge belongs to the period in which
+  it is made. An upgrade applies at once because the quota is read at charge
+  time; a downgrade applies from the next period.
+- **Hard and soft quotas** change the design as follows:
+
+  | | Hard quota | Soft quota |
+  |---|---|---|
+  | At the limit | Reject with 429 and a `quota_exceeded` error type | Admit and record overage |
+  | Counter update | Conditional: `SET used = used + cost WHERE used + cost <= quota` | Unconditional |
+  | Accuracy needed at request time | Exact | Approximate is acceptable; counting can be batched |
+  | Ledger unavailable | Reject (or admit under a small per-instance allowance) | Admit and record the charge later |
+  | Also needed | A clear upgrade path in the error | Threshold events at 80% and 100%, a billing rule for overage, and a hard ceiling (default twice the quota) so a runaway client cannot spend without bound |
+
+- **Order with P2 and P3.** The rate limit runs first because it is cheap and
+  rejects most excess traffic before a database write.
+- **Scale limit.** Every charge writes one row per tenant. A tenant with
+  hundreds of charges per second needs allowance leases (`hot-key`).
+
+### 3.5 P5 `llm-token-budget`
+
+- **Two limits.** Tokens per minute in Redis (protects the upstream and the
+  spend rate) and tokens per period in the P4 ledger (the customer's
+  allowance, hard or soft).
+- **Cost after the fact.** A request is admitted when the balance is above
+  zero. The input token estimate is charged before the call and the actual
+  usage is settled after it. The balance may go below zero, and the caller is
+  then rejected until the refill or the next period restores it.
+- **Overshoot bound.** At most the plan's `max_tokens` cap times the caller's
+  concurrent requests. Both the cap and a concurrency limit per caller are
+  must-haves, because without them the bound does not exist.
+- **Streams.** Settlement runs when the stream ends for any reason, including
+  a client disconnect, and the upstream call is cancelled on disconnect so it
+  stops generating.
+- **Hard quota here.** Exact enforcement is not possible when cost is unknown.
+  A hard quota means no new request starts once the allowance is used. Where
+  the bound is too loose, see `reservation-for-unknown-cost`.
+- **Reference.** A fake upstream in Compose streams tokens and reports usage,
+  so the step runs without a provider account.
+
+## 4. Common checks
+
+`common-checks.md` has the checks that apply to every step, numbered `C1`
+onward:
+
+1. **Log-only rollout.** A new limit first runs in a mode that records what it
+   would reject and rejects nothing. Enforcement starts after the would-reject
+   rate has been reviewed.
+2. **Chosen numbers.** Each limit has a recorded reason. `choosing-the-numbers.md`
+   gives the method: the server-side ceiling from measured capacity, the
+   per-caller rate from the observed distribution of real callers (well above
+   the 99th percentile of legitimate use), and burst capacity from the largest
+   legitimate burst (a page load, a batch job start).
+3. **Response.** 429 with `Retry-After`, a machine-readable error type that
+   separates a rate limit from a quota, and the request ID. The `RateLimit`
+   and `RateLimit-Policy` headers follow the IETF draft current at build time.
+4. **No caching of rejections.** A 429 has `Cache-Control: no-store`, or a CDN
+   may serve the rejection to other callers.
+5. **Exemptions.** Health checks and internal callers are exempt or have
+   their own limits.
+6. **Metrics and logs.** Decisions are counted by route, plan and outcome.
+   Each rejection is logged with key, limit, route and request ID.
+7. **Limits in config.** No limit is a literal in route code.
+8. **Tests without sleeping.** Time is passed in to the algorithm.
+
+## 5. Skill
+
+### 5.1 Modes
+
+- **Design mode.** The skill reads the target's code first (framework, worker
+  count, deployment files, existing Redis or database, authentication), asks
+  only the intake questions the code did not answer, and maps the answers to
+  path steps and to listed entries. For each matched step, the blueprint
+  applies that step's must-haves. For each matched listed entry, the blueprint
+  says that the kit does not cover the situation, quotes the entry, and
+  applies the built parts the entry names under Reuse.
+- **Audit mode.** The skill infers the steps from the code and reports every
+  must-have and common check with one of four verdicts: met, missed, not
+  applicable, or cannot verify from the code. The fourth verdict covers
+  anything configured outside the repository, such as CDN rules, and comes
+  with the question to ask the owner. The audit also lists the coverage map
+  entries that match the system and that no code handles.
+
+Every blueprint and audit report records the intake answers and the kit's
+version, so a later run can tell what has changed.
+
+### 5.2 Intake questions
+
+| # | Question | Leads to |
+|---|---|---|
+| Q1 | What is being protected? (several allowed) | Server from floods: P1. Fairness between callers: P2, P3. A paid allowance: P4. Upstream spend or LLM use: P5. Credentials, heavy routes, outbound calls and the rest: the matching listed entry. |
+| Q2 | Who is the caller? | Anonymous: P1 only. API key or account: P2. Organization with many users: `org-and-user-hierarchy`. |
+| Q3 | What window does the limit have, and is it hard or soft? | Seconds to minutes: rate limit. Day or month: P4, with the hard or soft column of its table. |
+| Q4 | Is a request's cost fixed, weighted per route, or known only afterward? | Fixed: cost 1. Weighted: P2 cost. Afterward: P5. |
+| Q5 | Where does the code run? (one server and its worker count, several instances, serverless or edge functions, Kubernetes, more than one region) | One server: P2. Several instances: P3. The others: P3 plus `serverless-functions`, `kubernetes` or `multi-region`. |
+| Q6 | What already exists? (CDN or WAF, gateway, Redis, Postgres) | Where P1 runs, and which stores are available. |
+| Q7 | Which is worse on this route: rejecting a good request, or admitting one over the limit? | The store outage behavior in P3, per route. |
+| Q8 | How many active callers, what peak request rate, and what share comes from the largest caller? | The row of the coverage map's scale table, and `hot-key` when one caller dominates. |
+
+## 6. Algorithms and vectors
+
+An algorithm is implemented only where a step uses it: token bucket in Python,
+Lua and TypeScript; token bucket with debt in Python, Lua and TypeScript;
+fixed window and sliding window counter in TypeScript only, for the P1 scenes.
+
+All implementations use integer arithmetic so that Python, Lua and TypeScript
+agree exactly: time in whole milliseconds, tokens in thousandths of a token,
+and the refill given as tokens per period in milliseconds. Tokens added are
+`floor(elapsed_ms * refill_tokens * 1000 / period_ms)` and retry-after is the
+ceiling of the inverse.
+
+Vector files list operations with explicit times, so cases run without
+sleeping:
 
 ```json
 {
@@ -190,124 +285,103 @@ Format of `vectors/<algorithm>.json`:
   "cases": [
     {
       "name": "burst then refill",
-      "config": { "capacity": 5, "refill_per_sec": 1 },
-      "requests": [
-        { "t_ms": 0, "cost": 1, "allowed": true, "retry_after_ms": 0 },
-        { "t_ms": 0, "cost": 5, "allowed": false, "retry_after_ms": 1000 }
+      "config": { "capacity": 5, "refill_tokens": 1, "period_ms": 1000 },
+      "ops": [
+        { "t_ms": 0, "op": "take", "cost": 5,
+          "expect": { "allowed": true, "remaining_milli": 0, "retry_after_ms": 0 } },
+        { "t_ms": 400, "op": "take", "cost": 1,
+          "expect": { "allowed": false, "remaining_milli": 400, "retry_after_ms": 600 } },
+        { "t_ms": 200, "op": "take", "cost": 1,
+          "expect": { "allowed": false, "remaining_milli": 400, "retry_after_ms": 600 } }
       ]
     }
   ]
 }
 ```
 
-Time is given explicitly in milliseconds, so every implementation is a pure
-function of `(state, now, cost)` and the cases run without sleeping. Each
-implementation's test suite loads the same files.
+The third operation has an earlier time than the second: it is the case for a
+clock that steps back, where elapsed time counts as zero. The `op` field also
+allows `settle` for the debt variant. The Lua script takes the time as an
+argument only when the test harness loads it with a test flag; production
+reads Redis `TIME` ([ADR 0002](docs/adr/0002-shared-test-vectors.md)).
 
-## 4. Visualizer
+## 7. Site
 
-- **Stack.** Static HTML, CSS and JavaScript ES modules, no build step and no
-  dependencies. Served locally with `python3 -m http.server`; publishable as a
-  static page.
-- **Simulation.** A deterministic, seeded event simulation. A traffic pattern
-  produces request times and costs; each selected algorithm decides allow,
-  reject or delay; the page draws the result. The algorithms are the same
-  functions the vectors test.
-- **Layout.** A controls panel (algorithms, traffic pattern, limit, window or
-  rate, burst, seed, play, pause, scrub), then one lane per algorithm. Each lane
-  shows request marks (allowed, rejected, delayed) on a shared time axis and a
-  line for the algorithm's state (tokens, counter, queue length). A summary row
-  gives admitted, rejected and peak per second for each lane.
-- **Scenes.** Preset configurations, each with a URL hash
-  (`#scene=window-edge`):
-  1. `compare`: all five algorithms on a burst pattern;
-  2. `window-edge`: fixed window letting through twice its limit across a
-     boundary, next to sliding window counter;
-  3. `multi-worker`: four lanes, each with its own token bucket, and one lane
-     with a shared bucket, on the same traffic;
-  4. `weighted-cost`: token bucket with requests of cost 1 and cost 10.
-- **Theme.** Colors as CSS custom properties, with light, dark and system
-  modes and a toggle that stores the choice per viewer.
-- **Widths.** Lanes stack and the time axis compresses from phone to desktop
-  width, without horizontal page scroll.
+- **Stack.** Next.js with TypeScript, deployed to Vercel. Versions and each
+  dependency are checked when the site is scaffolded.
+- **Pages.** A home page with the path and the three-problems table, one page
+  per path step rendered from the step's Markdown file with its scenes
+  embedded, and a page for the coverage map.
+- **Simulation.** Plain TypeScript modules in `site/sim/`, with no framework
+  imports, tested against `vectors/` with Node's built-in test runner. A
+  scene is a seeded, deterministic run: a traffic pattern produces request
+  times and costs, each lane's algorithm decides, and the page draws request
+  marks on a shared time axis with a line for the algorithm's state.
+- **Scenes.**
 
-## 5. Reference implementation
+  | Scene | Step | Shows |
+  |---|---|---|
+  | `window-edge` | P1 | A fixed window admitting twice its limit across a boundary, beside a sliding window counter |
+  | `shared-ip` | P1 | Forty office users and one abuser behind one IP under a per-IP limit, then with verified identities counted separately |
+  | `multi-worker` | P2 | Four workers with private buckets beside four workers sharing one |
+  | `store-outage` | P3 | The same traffic through a store outage under open, closed and local fallback |
+  | `rate-vs-quota` | P4 | One month of traffic against a rate limiter lane and a quota meter, hard and soft |
+  | `unknown-cost` | P5 | Requests whose cost appears when they finish, the balance going below zero, and the overshoot bound |
 
-- **Stack.** Python 3.13 or later, managed with uv. FastAPI, `redis` (the
-  asyncio client), `psycopg`, pytest. Each dependency is vetted when it is
-  added.
-- **Compose services.** `api` (uvicorn with a configurable worker count),
-  `redis`, `postgres`.
-- **Modules** (absolute imports, package `ratelimit_ref`):
-  - `algorithms/`: pure functions per algorithm, tested against `vectors/`;
-  - `stores/memory.py` and `stores/redis_store.py`, plus `token_bucket.lua`;
-  - `quota/ledger.py`: reserve, commit and refund against Postgres;
-  - `concurrency.py`: the in-flight limit with leases that expire;
-  - `settings.py`: every limit, URL and threshold;
-  - `app.py`: routes and the FastAPI dependencies that apply the limits.
+- **Controls.** Traffic pattern, limit, burst, seed, play, pause and scrub.
+  Each scene has its own URL.
+- **Theme and widths.** Light, dark and system themes. Lanes stack from phone
+  to desktop width without horizontal page scroll.
+
+## 8. Reference implementation
+
+- **Stack.** Python 3.13 or later with uv, FastAPI, the `redis` asyncio
+  client, `psycopg`, pytest. Each dependency is vetted when it is added.
+- **Compose services.** `edge` (nginx), `api` (uvicorn, configurable worker
+  count), `api2` (a second service for P3's shared limit), `redis`,
+  `postgres`, `fake-llm`.
+- **Package `ratelimit_ref`** (absolute imports): `algorithms/` (pure
+  functions), `client_ip.py`, `identity.py` (key verification and plan
+  cache), `stores/memory.py`, `stores/redis_store.py` with
+  `token_bucket.lua`, `outage.py` (the three store outage behaviors),
+  `quota/ledger.py`, `llm_budget.py`, `settings.py` (every limit, URL, port
+  and timeout), `app.py`.
 - **Routes.**
 
-  | Route | Scenario | Limit applied |
+  | Route | Step | Limits applied |
   |---|---|---|
-  | `GET /public/ping` | S1 | Per IP, in the app as a stand-in for the edge |
-  | `GET /api/items` | S2 | Per API key token bucket, rate from the key's plan |
-  | `POST /api/metered` | S3 | S2 limit, then the quota ledger |
-  | `POST /auth/login` | S4 | Per account, per IP, and per pair |
-  | `POST /api/reports` | S5 | Concurrency limit, then weighted token bucket |
+  | `GET /public/ping` | P1 | nginx per IP |
+  | `GET /api/items` | P2, P3 | Pre-auth IP check, per-key token bucket |
+  | `POST /api/reports` | P2 | Per-key token bucket at cost 10 |
+  | `POST /api/metered` | P4 | Token bucket, then the ledger charge |
+  | `POST /api/chat` | P5 | Tokens per minute, then the ledger |
 
-- **Redis script.** The token bucket in Lua reads the time with Redis `TIME`,
-  updates tokens and the timestamp in one hash, sets `PEXPIRE` to the full
-  refill time plus a margin, and returns allowed, remaining and retry-after.
-  It is loaded once and called with `EVALSHA`.
-- **Plans and API keys.** Seeded in Postgres. The plan's rate and quota come
-  back with the API key lookup, in the same query.
-- **Response headers.** `Retry-After` on every rejection, and `RateLimit` and
-  `RateLimit-Policy` following the IETF httpapi draft. The current draft
-  revision is checked when this is built.
-- **Load test.** An async httpx script in `loadtest/`. It sends a fixed number
-  of requests at a fixed rate against one key and prints admitted, rejected,
-  and the limit that should have applied. Two runs are recorded in the guide:
-  the in-process store with four workers, and the Redis store with four
-  workers.
+- **Trap fixtures.** `reference/traps/` has one small, runnable wrong version
+  per trap (for example the bucket keyed on the raw header, the in-process
+  bucket under four workers, the charge inside the request's transaction).
+  Audit mode is run against them.
+- **Load test.** An async httpx script that sends a fixed pattern and prints
+  admitted, rejected and the expected bound. Each step's measured run is one
+  recipe in the justfile, and its output is written into the step file.
 
-## 6. Considered and decided
+## 9. Decisions
 
 | Decision | Chosen | Rejected | Reason |
 |---|---|---|---|
-| Default algorithm | Token bucket | Fixed window | Bursts with a stated cap match real API use, and weighted costs work. |
-| Where the catalog lives | Inside the skill folder | A top-level `catalog/` | The skill is copied into other projects and must not depend on this repository. See ADR 0001. |
-| Keeping three implementations in agreement | Shared vector files | One implementation called from the others | The visualizer needs to run without a server; the Lua script runs inside Redis. See ADR 0002. |
-| Reference token bucket | Own Lua script | The `limits` library | `limits` provides window strategies, and the reference needs a weighted token bucket and shows the mechanism. Blueprints still recommend `limits` for uniform-cost window limits. See ADR 0003. |
-| Clock | Redis `TIME` | Each instance's clock | Instances drift, and a clock that runs ahead hands out tokens. |
-| Quota store | Postgres ledger | Redis counter | Quota state is billing state and must survive a failover. |
-| Fail mode | Explicit per route, counted | One global setting | A public read route and a login route need opposite answers. |
-| Visualizer stack | No build step | A framework with a bundler | The page is small and static, and every extra dependency is maintenance. |
-| Deployment in v0 | Docker Compose | Kubernetes manifests | Compose matches the stage where most systems start. Kubernetes appears in the guide and in v1 as a gateway example. |
+| Shape of v0 | Five path steps, each built completely | Seven scenarios built in layers | A finished step is usable alone; the combinations of scenarios are too many to build. ADR 0004. |
+| Situations not built | One line of substance each in the coverage map | Leaving them out, or building them thinly | An agent that meets one knows it is not covered and what to consider. ADR 0004. |
+| Human deep dive | The site renders the step files | A separate guide | One source for each fact. ADR 0005. |
+| Site stack | Next.js on Vercel | A static page without a build step | Matches the owner's frontend stack and renders the catalog as pages. ADR 0005. |
+| Default algorithm | Token bucket | Fixed window | A stated burst cap, a steady rate, weighted cost. |
+| Arithmetic | Integers | Floats | Three languages must agree exactly. ADR 0002. |
+| Reference token bucket | Own Lua script | The `limits` library | `limits` has window strategies only. Blueprints recommend it for uniform-cost window limits. ADR 0003. |
+| Store outage | Three behaviors, chosen per route | Open or closed, set globally | Most routes need neither extreme. |
+| Quota charge | Charge first, refund on failure, idempotency key | Reserve, then commit | No reservation table or cleanup job; the cost is one known failure case. |
+| Unknown cost | Charge after, balance may go negative | Reserve an estimate | Reserving `max_tokens` blocks callers who would have fit. |
+| Local edge | nginx in Compose | No runnable edge | P1's claim about app CPU has to be measured. |
 
-## 7. Deliberately omitted
+## 10. Situations not built
 
-Each topic below was considered and left out, with the reason.
-
-1. **Network-layer DDoS (L3 and L4).** It is handled by the CDN or cloud
-   provider. No application design changes it.
-2. **Bot detection, CAPTCHA and fingerprinting.** These decide how far a
-   caller's identity can be trusted, which is a separate problem. S1 and S4
-   note where they would plug in.
-3. **Billing, invoicing and metering vendors.** The S3 ledger records used and
-   limit, and a billing system reads from it.
-4. **Exact global limits across regions.** Rejected, not deferred: every
-   request would wait on a cross-region round trip. v1 covers per-region
-   budgets with a stated overshoot.
-5. **Load shedding based on server health.** Deferred to v1. It protects the
-   server whoever the caller is, and it needs its own signals (queue depth,
-   latency), so it is kept apart from caller limits.
-6. **Vendor configuration library.** Gateway and CDN configuration formats
-   change faster than this repository would be updated. v1 has one worked
-   Envoy Gateway example; otherwise blueprints name the layer and the
-   setting, and link to the vendor's documentation.
-7. **Authentication.** Assumed to exist. The reference implementation uses
-   static API keys from a seeded table.
-8. **Client SDK retry behavior.** Covered as guidance in S7 (backoff with
-   jitter, honoring `Retry-After`), without client code.
-9. **Other languages.** Python for the reference, JavaScript only for the
-   visualizer, Lua only inside Redis.
+The full list, with what each one changes, is in the
+[coverage map](skills/rate-limiter-design/coverage-map.md). It is part of the
+skill so that it travels with it.
