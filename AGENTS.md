@@ -29,6 +29,9 @@ the same change as the code they run.
 - A situation that comes up and is not built gets an entry in
   `coverage-map.md` (When, Changes, Reuse, and Sources where a claim rests on outside evidence) in the same change. It is not
   built thinly and not left unrecorded.
+- Every must-have and common check has one failure class from SPEC.md
+  section 3.6. A check that joins a part needed at any scale with a
+  refinement is split into two checks.
 - Promoting a listed entry to a step: write the step file, give every
   must-have its own slug (`<step-slug>/<must-have-slug>`), move the entry to the map's built table, and add
   the routing to `questions.md`.

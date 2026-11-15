@@ -68,7 +68,8 @@ The designs below fix the direction. The step files have the full text.
 
 Each design ends with its must-haves. A must-have is written in full as
 `<step-slug>/<must-have-slug>`, and the "Met when" column is the condition an
-audit checks. Common checks (section 4) apply to every step and are not
+audit checks. The "Class" column says how a design fails when the must-have
+is missed (section 3.6). Common checks (section 4) apply to every step and are not
 repeated here. When a step file is written, its must-haves section becomes the
 only home of that list, and the list in this section is replaced by a link to
 the step file.
@@ -122,15 +123,15 @@ links to nothing in this repository.
 
 Must-haves:
 
-| Slug | Met when |
-|---|---|
-| `edge-enforces-ip-limit` | The per-IP limit is configured at the CDN, WAF or gateway, not in the app process |
-| `client-ip-from-trusted-hop` | The client IP is the edge's own header or the forwarded-header entry counted from the right by the number of trusted proxies, with ports and brackets parsed off; the leftmost entry is never used |
-| `origin-accepts-edge-only` | The origin rejects traffic that did not come through the edge (edge IP ranges, an authenticated origin pull, or a private network) |
-| `shared-ip-headroom` | The IP limit is sized for a shared address, and requests with a verified identity are not counted against it |
-| `ipv4-mapped-normalized` | An IPv4-mapped IPv6 address is converted to IPv4 before any prefix is applied |
-| `ipv6-grouped-by-64` | Native IPv6 clients are keyed by their /64 prefix |
-| `ipv6-coarse-prefix-limit` | A second, looser limit counts IPv6 clients by /56, so rotating across /64 prefixes still meets a limit |
+| Slug | Class | Met when |
+|---|---|---|
+| `edge-enforces-ip-limit` | `scale-or-attack-only` | The per-IP limit is configured at the CDN, WAF or gateway, not in the app process |
+| `client-ip-from-trusted-hop` | `standing-bypass` | The client IP is the edge's own header or the forwarded-header entry counted from the right by the number of trusted proxies, with ports and brackets parsed off; the leftmost entry is never used |
+| `origin-accepts-edge-only` | `standing-bypass` | The origin rejects traffic that did not come through the edge (edge IP ranges, an authenticated origin pull, or a private network) |
+| `shared-ip-headroom` | `blocks-legitimate-callers` | The IP limit is sized for a shared address, and requests with a verified identity are not counted against it |
+| `ipv4-mapped-normalized` | `blocks-legitimate-callers` | An IPv4-mapped IPv6 address is converted to IPv4 before any prefix is applied |
+| `ipv6-grouped-by-64` | `standing-bypass` | Native IPv6 clients are keyed by their /64 prefix |
+| `ipv6-coarse-prefix-limit` | `scale-or-attack-only` | A second, looser limit counts IPv6 clients by /56, so rotating across /64 prefixes still meets a limit |
 
 ### 3.2 `identity-limit-one-server`
 
@@ -158,15 +159,16 @@ Must-haves:
 
 Must-haves:
 
-| Slug | Met when |
-|---|---|
-| `key-from-verified-identity` | The limiter key is the identity after verification, never a raw header value |
-| `ip-check-before-auth` | A per-IP check runs before key verification |
-| `cached-key-lookup` | Key to plan lookups go through a short-lived cache, not the database on every request |
-| `failed-lookup-limit` | Failed key verifications are limited per IP |
-| `atomic-shared-count` | Read, decision and write are one atomic step shared by every worker and thread |
-| `cost-per-route` | Each route's cost reaches the limiter, heavy routes cost more than 1, and a cost above the capacity is rejected with a clear error |
-| `limit-from-plan` | The limit applied is chosen by the caller's plan |
+| Slug | Class | Met when |
+|---|---|---|
+| `key-from-verified-identity` | `standing-bypass` | The limiter key is the identity after verification, never a raw header value |
+| `ip-check-before-auth` | `scale-or-attack-only` | A per-IP check runs before key verification |
+| `cached-key-lookup` | `scale-or-attack-only` | Key to plan lookups go through a short-lived cache, not the database on every request |
+| `failed-lookup-limit` | `scale-or-attack-only` | Failed key verifications are limited per IP |
+| `shared-count` | `standing-bypass` | A caller has one count, shared by every worker, thread and instance that serves them |
+| `atomic-count` | `concurrency-slip` | Read, decision and write are one atomic step |
+| `cost-per-route` | `scale-or-attack-only` | Each route's cost reaches the limiter, heavy routes cost more than 1, and a cost above the capacity is rejected with a clear error |
+| `limit-from-plan` | `operability` | The limit applied is chosen by the caller's plan |
 
 ### 3.3 `distributed-limit`
 
@@ -232,20 +234,21 @@ Must-haves:
 
 Must-haves:
 
-| Slug | Met when |
-|---|---|
-| `store-clock` | The script reads the store's clock (Redis `TIME`), not the instance's |
-| `elapsed-floor-zero` | A clock that steps back adds no tokens and removes none, on that call or any later one: the stored refill time never moves back |
-| `store-timeout` | The store call has an explicit client timeout in tens of milliseconds, and a timeout is handled as a store outage |
-| `outage-behavior-per-route` | Each route is assigned one of open, closed or local fallback, used on a store timeout, a store error or an exception in the limiter code; the local fallback is sized as the limit divided by the expected instance count |
-| `outage-counted` | Every request decided under an outage behavior is counted in a metric |
-| `no-evicting-store` | The limiter's Redis runs `maxmemory-policy noeviction`, is not shared with a cache, and handles an out-of-memory write error as a store outage |
-| `keys-expire` | Every limiter key expires after its full refill time plus a margin, computed with a ceiling and never zero |
-| `all-or-nothing-limits` | Limits in one store are checked and consumed in one call; limits in different stores are checked cheapest first and earlier ones are refunded on a later rejection |
-| `service-scoped-keys` | A limit private to one service has the service name in its key; a shared limit uses a shared prefix |
-| `limit-scoped-keys` | Every key carries the name of its limit (route or policy) as well as the caller |
-| `lua-safe-integer-range` | Elapsed time is clamped to the full refill time before it is multiplied, and a limit whose capacity in thousandths times its period in milliseconds reaches 2^53 is rejected at configuration time |
-| `caller-not-a-metric-label` | No metric has the caller's key as a label value |
+| Slug | Class | Met when |
+|---|---|---|
+| `store-clock` | `concurrency-slip` | The script reads the store's clock (Redis `TIME`), not the instance's |
+| `elapsed-floor-zero` | `concurrency-slip` | A clock that steps back adds no tokens and removes none, on that call or any later one: the stored refill time never moves back |
+| `store-timeout` | `blocks-legitimate-callers` | The store call has an explicit client timeout in tens of milliseconds, and a timeout is handled as a store outage |
+| `outage-behavior-per-route` | `blocks-legitimate-callers` | Each route is assigned one of open, closed or local fallback, used on a store timeout, a store error or an exception in the limiter code |
+| `local-fallback-sized` | `scale-or-attack-only` | Where the local fallback is used, each instance's bucket is the limit divided by the expected instance count |
+| `outage-counted` | `operability` | Every request decided under an outage behavior is counted in a metric |
+| `no-evicting-store` | `scale-or-attack-only` | The limiter's Redis runs `maxmemory-policy noeviction`, is not shared with a cache, and handles an out-of-memory write error as a store outage |
+| `keys-expire` | `standing-bypass` | Every limiter key expires after its full refill time plus a margin, computed with a ceiling and never zero |
+| `all-or-nothing-limits` | `concurrency-slip` | Limits in one store are checked and consumed in one call; limits in different stores are checked cheapest first and earlier ones are refunded on a later rejection |
+| `service-scoped-keys` | `blocks-legitimate-callers` | A limit private to one service has the service name in its key; a shared limit uses a shared prefix |
+| `limit-scoped-keys` | `blocks-legitimate-callers` | Every key carries the name of its limit (route or policy) as well as the caller |
+| `lua-safe-integer-range` | `scale-or-attack-only` | Elapsed time is clamped to the full refill time before it is multiplied, and a limit whose capacity in thousandths times its period in milliseconds reaches 2^53 is rejected at configuration time |
+| `caller-not-a-metric-label` | `scale-or-attack-only` | No metric has the caller's key as a label value |
 
 ### 3.4 `quota-ledger`
 
@@ -294,21 +297,22 @@ Postgres.
 
 Must-haves (the "Applies to" column says which quota kind needs each one):
 
-| Slug | Applies to | Met when |
-|---|---|---|
-| `durable-ledger` | Both | Quota state lives in a durable database, not in the rate limiter's store |
-| `event-per-charge` | Both | Every charge and refund writes a usage event with tenant, period, cost, kind and request ID |
-| `idempotent-charge` | Both | A unique index on tenant and idempotency key stops a retried request from being charged twice |
-| `idempotency-stores-outcome` | Both | The idempotency record stores the first outcome; a retry replays it (a refunded failure included), a retry during the first attempt gets 409, a different body under the same key gets 422 |
-| `charge-outside-request-transaction` | Both | The charge commits in its own short transaction, never one held open while the request runs |
-| `refund-on-failure` | Both | A request whose work fails writes a refund event |
-| `period-rule` | Both | The period is calendar month in UTC and a charge belongs to the period it is made in |
-| `quota-read-at-charge-time` | Both | The quota is read when charging, so an upgrade applies at once |
-| `rate-limit-before-quota` | Both | The rate limit runs before the ledger charge |
-| `ledger-outage-behavior` | Both | Each route defines what happens when the ledger is unavailable, per the hard and soft table |
-| `conditional-charge` | Hard | The counter update only succeeds while `used + cost <= quota` |
-| `overage-ceiling` | Soft | A hard ceiling (default twice the quota) stops unbounded overage |
-| `threshold-events` | Soft | Events fire at 80% and 100% of the quota |
+| Slug | Class | Applies to | Met when |
+|---|---|---|---|
+| `durable-ledger` | `standing-bypass` | Both | Quota state lives in a durable database, not in the rate limiter's store |
+| `event-per-charge` | `wrong-charge` | Both | Every charge and refund writes a usage event with tenant, period, cost, kind and request ID |
+| `idempotent-charge` | `wrong-charge` | Both | A unique index on tenant and idempotency key stops a retried request from being charged twice |
+| `idempotency-stores-outcome` | `wrong-charge` | Both | The idempotency record stores the first outcome, and a retry replays it (a refunded failure included) |
+| `idempotency-conflicts-answered` | `scale-or-attack-only` | Both | A retry during the first attempt gets 409, and a different body under the same key gets 422 |
+| `charge-outside-request-transaction` | `scale-or-attack-only` | Both | The charge commits in its own short transaction, never one held open while the request runs |
+| `refund-on-failure` | `wrong-charge` | Both | A request whose work fails writes a refund event |
+| `period-rule` | `wrong-charge` | Both | The period is calendar month in UTC and a charge belongs to the period it is made in |
+| `quota-read-at-charge-time` | `wrong-charge` | Both | The quota is read when charging, so an upgrade applies at once |
+| `rate-limit-before-quota` | `scale-or-attack-only` | Both | The rate limit runs before the ledger charge |
+| `ledger-outage-behavior` | `blocks-legitimate-callers` | Both | Each route defines what happens when the ledger is unavailable, per the hard and soft table |
+| `conditional-charge` | `wrong-charge` | Hard | The counter update only succeeds while `used + cost <= quota` |
+| `overage-ceiling` | `standing-bypass` | Soft | A hard ceiling (default twice the quota) stops unbounded overage |
+| `threshold-events` | `operability` | Soft | Events fire at 80% and 100% of the quota |
 
 ### 3.5 `llm-token-budget`
 
@@ -341,18 +345,77 @@ Must-haves (the "Applies to" column says which quota kind needs each one):
 
 Must-haves:
 
-| Slug | Met when |
-|---|---|
-| `rate-and-allowance-separate` | Tokens per minute are limited in Redis and tokens per period in the `quota-ledger` ledger |
-| `estimate-before-call` | The input token estimate is charged before the upstream call |
-| `settle-actual-usage` | Actual usage reported by the upstream is settled after the call |
-| `admit-above-zero` | A request is admitted only while the balance is above zero |
-| `max-tokens-cap` | Every upstream call sets the plan's `max_tokens` cap |
-| `concurrency-per-caller` | Requests in flight per caller are limited, and a slot is released when its stream ends |
-| `slots-are-leases` | A slot expires without renewal and is renewed while its stream runs |
-| `settle-on-any-end` | Settlement runs on every stream end: completion, error, timeout or client disconnect |
-| `cancel-on-disconnect` | A client disconnect cancels the upstream call |
-| `hard-quota-stops-new-requests` | Under a hard quota, no new request starts once the allowance is used |
+| Slug | Class | Met when |
+|---|---|---|
+| `rate-and-allowance-separate` | `operability` | Tokens per minute are limited in Redis and tokens per period in the `quota-ledger` ledger |
+| `estimate-before-call` | `concurrency-slip` | The input token estimate is charged before the upstream call |
+| `settle-actual-usage` | `standing-bypass` | Actual usage reported by the upstream is settled after the call |
+| `admit-above-zero` | `standing-bypass` | A request is admitted only while the balance is above zero |
+| `max-tokens-cap` | `standing-bypass` | Every upstream call sets the plan's `max_tokens` cap |
+| `concurrency-per-caller` | `concurrency-slip` | Requests in flight per caller are limited, and a slot is released when its stream ends |
+| `slots-are-leases` | `blocks-legitimate-callers` | A slot expires if it is not released, so a crashed request cannot hold it forever |
+| `leases-renewed` | `scale-or-attack-only` | A request renews its lease while its stream runs, so a stream longer than the lease keeps its slot |
+| `settle-on-any-end` | `standing-bypass` | Settlement runs on every stream end: completion, error, timeout or client disconnect |
+| `cancel-on-disconnect` | `operability` | A client disconnect cancels the upstream call |
+| `hard-quota-stops-new-requests` | `operability` | Under a hard quota, no new request starts once the allowance is used |
+
+### 3.6 Failure classes and invariants
+
+Missing a check does not always cost the same. Going over a limit takes three
+forms: a bounded slip (a few requests over, corrected by the next refill,
+acceptable for a limit that protects a server); a slip the caller controls
+(a race admits as many extra requests as the caller sends in parallel, so an
+attacker sets its size); and a standing bypass (the limit does not exist for
+some caller or some moment, and nothing repairs it). Every must-have and
+common check has one of six classes, listed from most to least severe:
+
+| Class | When the check is missed | Repairs itself | Needed |
+|---|---|---|---|
+| `standing-bypass` | Some caller always has a way past the limit, or usage is never recorded | No | At any scale |
+| `blocks-legitimate-callers` | The limiter rejects or slows callers who are inside their limit, or takes the API down | Often not | At any scale |
+| `wrong-charge` | A customer is charged twice, charged for nothing, or not charged for work done; errors accumulate | No | Wherever a quota is paid for |
+| `concurrency-slip` | A few requests over at low concurrency; as many as the caller sends in parallel when the caller tries | Yes, at the next refill | When callers are not trusted |
+| `scale-or-attack-only` | Nothing at small scale; a failure at many callers, many instances, large limits or under a flood | Varies | When its condition holds, which the step file states |
+| `operability` | No limit breaks; a failure becomes invisible, or a limit hard to change or test | Not applicable | When the team can afford it; `outage-counted` at any scale |
+
+A design is sound when seven invariants hold. Each one names the checks that
+uphold it, written without the step prefix:
+
+- **`key-not-caller-chosen`.** Every request is counted under a key the
+  caller cannot choose or omit. Upheld by `key-from-verified-identity`,
+  `client-ip-from-trusted-hop`, `origin-accepts-edge-only`,
+  `ipv6-grouped-by-64`, `empty-key-decided`.
+- **`one-shared-count`.** A caller has one count, shared by every process
+  that serves them. Upheld by `shared-count`, `atomic-count`,
+  `limit-scoped-keys`, `service-scoped-keys`.
+- **`state-outlives-refill`.** A key's state lasts at least one full refill,
+  and the caller cannot reset it. Upheld by `keys-expire`,
+  `no-evicting-store`, `elapsed-floor-zero`, `durable-ledger`.
+- **`usage-always-recorded`.** Usage that happened is recorded however the
+  request ended. Upheld by `settle-actual-usage`, `settle-on-any-end`,
+  `idempotent-charge`, `idempotency-stores-outcome`, `event-per-charge`.
+- **`failure-decided-and-visible`.** A limiter failure is a decided, counted
+  state. It never silently turns the limit off and never takes the API down.
+  Upheld by `store-timeout`, `outage-behavior-per-route`,
+  `ledger-outage-behavior`, `outage-counted`.
+- **`no-permanent-lockout`.** The limiter cannot lock out a caller who is
+  inside their limit. Upheld by `slots-are-leases`,
+  `health-and-internal-exempt`, `rejections-not-cached`,
+  `enforcement-off-switch`, `rejected-requests-counted-policy`,
+  `shared-ip-headroom`, `ipv4-mapped-normalized`.
+- **`overshoot-bound-stated`.** The most a caller can exceed a limit by is a
+  number the design states. Each step's bound:
+
+  | Step | Bound on overshoot |
+  |---|---|
+  | `ip-limit-at-the-edge` | Approximate by design. A fixed window admits up to twice its limit across a boundary; a limit counted per edge node multiplies by the node count. |
+  | `identity-limit-one-server` | Zero with `shared-count` and `atomic-count`. Without `atomic-count`, the caller's parallel requests. |
+  | `distributed-limit` | Zero while the store is up. After a failover, at most one bucket's capacity. Under the local fallback, the limit times actual over expected instances. Under the open behavior, unbounded for the length of the outage. |
+  | `quota-ledger` | Zero for a hard quota. The overage ceiling for a soft quota. |
+  | `llm-token-budget` | The `max_tokens` cap times the caller's slots. |
+
+Research files in `docs/research/` written before this section use the slug
+`atomic-shared-count` for what is now `shared-count` and `atomic-count`.
 
 ## 4. Common checks
 
@@ -372,27 +435,30 @@ referred to by its slug:
   the 99th percentile of legitimate use), and burst capacity from the largest
   legitimate burst (a page load, a batch job start).
 - **`rejection-response`.** A caller limit answers 429; overload shedding
-  answers 503. `Retry-After` is in delay seconds with jitter, never an HTTP
-  date or a reset instant shared by every caller. The body has a
-  machine-readable error type that separates a rate limit from a quota, and
-  the request ID; a quota rejection that cannot clear soon says so instead of
-  inviting a retry. The `RateLimit` and `RateLimit-Policy` headers follow the
-  IETF draft current at build time, and the kit records which revision. The
-  partition key in the RateLimit headers never contains a raw API key or user ID.
-  Edge and gateway defaults are checked, not assumed: nginx `limit_req` and
-  ASP.NET Core answer 503 and an HAProxy deny answers 403 unless configured,
-  and several libraries send no `Retry-After` and no current-draft headers
-  by default. The partition key is an opaque value per policy, never a hash
-  of the caller's key, because a hash of a small key space can be reversed.
+  answers 503. `Retry-After` is in delay seconds, never an HTTP date. The
+  body has a machine-readable error type that separates a rate limit from a
+  quota, and the request ID; a quota rejection that cannot clear soon says so
+  instead of inviting a retry. Edge and gateway defaults are checked, not
+  assumed: nginx `limit_req` and ASP.NET Core answer 503 and an HAProxy deny
+  answers 403 unless configured, and several libraries send no `Retry-After`
+  by default.
+- **`retry-jitter-and-limit-headers`.** `Retry-After` has jitter and is never
+  a reset instant shared by every caller. The `RateLimit` and
+  `RateLimit-Policy` headers follow the IETF draft current at build time, and
+  the kit records which revision. The partition key in the RateLimit headers
+  is an opaque value per policy, never a raw API key or user ID or a hash of
+  one, because a hash of a small key space can be reversed.
 - **`rejections-not-cached`.** Two parts. A 429 or shedding 503 has
   `Cache-Control: no-store`. CDN and proxy cache rules do not cache 4xx and
   503 responses on limited routes: a status code TTL, a "cache everything"
   rule or nginx `proxy_cache_valid any` with ignored headers overrides
   `no-store`, and then one caller's rejection is served to others.
+- **`enforcement-off-switch`.** A switch turns enforcement off without a
+  deploy, and an invalid limit configuration falls back to the last valid
+  one.
 - **`limit-change-staged`.** A change to limits, keys or limiter code is
-  rolled out like a deploy: validated before it propagates, staged by
-  percentage, and behind a switch that turns enforcement off without a
-  deploy. An invalid configuration falls back to the last valid one.
+  rolled out like a deploy: validated before it propagates and staged by
+  percentage.
 - **`rejected-requests-counted-policy`.** Each limit states whether rejected
   and failed requests consume from it, and the published documentation says
   the same. Libraries decide this silently and differently: a token bucket
@@ -417,6 +483,25 @@ referred to by its slug:
 - **`limits-in-config`.** No limit is a literal in route code.
 - **`time-passed-in`.** Time is passed in to the algorithm.
 
+Classes of the common checks (section 3.6):
+
+| Check | Class |
+|---|---|
+| `empty-key-decided` | `standing-bypass` |
+| `log-only-rollout` | `blocks-legitimate-callers` |
+| `rejection-response` | `blocks-legitimate-callers` |
+| `rejections-not-cached` | `blocks-legitimate-callers` |
+| `enforcement-off-switch` | `blocks-legitimate-callers` |
+| `rejected-requests-counted-policy` | `blocks-legitimate-callers` |
+| `inbound-limit-rejects-not-waits` | `blocks-legitimate-callers` |
+| `health-and-internal-exempt` | `blocks-legitimate-callers` |
+| `retry-jitter-and-limit-headers` | `scale-or-attack-only` |
+| `limit-change-staged` | `scale-or-attack-only` |
+| `recorded-reason-for-each-limit` | `operability` |
+| `decisions-counted-and-logged` | `operability` |
+| `limits-in-config` | `operability` |
+| `time-passed-in` | `operability` |
+
 ## 5. Skill
 
 ### 5.1 Modes
@@ -425,7 +510,11 @@ referred to by its slug:
   count, deployment files, existing Redis or database, authentication), asks
   only the intake questions the code did not answer, and maps the answers to
   path steps and to listed entries. For each matched step, the blueprint
-  applies that step's must-haves. For each matched listed entry, the blueprint
+  applies that step's must-haves: every `standing-bypass`,
+  `blocks-legitimate-callers` and `wrong-charge` check, and the
+  `concurrency-slip` and `scale-or-attack-only` checks whose conditions the
+  intake answers meet. The rest are listed as "revisit when" with their
+  conditions. For each matched listed entry, the blueprint
   says that the kit does not cover the situation, quotes the entry, and
   applies the built parts the entry names under Reuse.
 - **Audit mode.** The skill reads the actual defaults of whatever library or
@@ -434,7 +523,11 @@ referred to by its slug:
   rejecting), because a configured limiter often misses must-haves through
   its defaults alone. The skill infers the steps from the code and reports every
   must-have and common check with one of four verdicts: met, missed, not
-  applicable, or cannot verify from the code. The fourth verdict covers
+  applicable, or cannot verify from the code. Findings are sorted by class,
+  most severe first, and the report says which of the seven invariants hold.
+  A missed `scale-or-attack-only` check is reported with the condition under
+  which it becomes needed, not as a defect, when the target is below that
+  condition. The fourth verdict covers
   anything configured outside the repository, such as CDN rules, and comes
   with the question to ask the owner. The audit also lists the coverage map
   entries that match the system and that no code handles.
