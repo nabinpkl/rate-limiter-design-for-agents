@@ -3,7 +3,8 @@ import Link from "next/link";
 import { ThemeSwitch } from "@/components/layout/theme-switch";
 
 const links = [
-  { href: "/", label: "Path" },
+  { href: "/", label: "Simulator" },
+  { href: "/catalog/overview", label: "Guide" },
   { href: "/catalog/algorithms", label: "Algorithms" },
   { href: "/catalog/coverage-map", label: "Coverage map" },
   { href: "/catalog/common-checks", label: "Common checks" },

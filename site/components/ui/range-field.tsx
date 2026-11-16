@@ -32,7 +32,7 @@ export function RangeField({ label, value, min, max, step, onChange, format }: R
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="h-6 w-full cursor-pointer accent-[var(--accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        className="h-11 w-full cursor-pointer sm:h-6 accent-[var(--accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       />
     </div>
   );

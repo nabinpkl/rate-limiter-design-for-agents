@@ -23,7 +23,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body className="min-h-screen font-sans">
+      <body className="min-h-dvh font-sans">
         <SiteHeader />
         <main className="mx-auto max-w-5xl px-4 py-8">{children}</main>
       </body>

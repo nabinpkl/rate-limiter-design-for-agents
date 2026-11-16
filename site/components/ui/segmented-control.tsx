@@ -22,7 +22,7 @@ export function SegmentedControl({ label, value, options, onChange }: SegmentedC
             aria-checked={selected}
             onClick={() => onChange(option.value)}
             className={cn(
-              "h-8 cursor-pointer rounded-[3px] px-2.5 text-sm transition-colors duration-100 motion-reduce:transition-none",
+              "h-10 cursor-pointer rounded-[3px] px-3 text-sm sm:h-8 sm:px-2.5 transition-colors duration-100 motion-reduce:transition-none",
               "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
               selected ? "bg-ink text-paper" : "text-ink hover:bg-surface",
             )}

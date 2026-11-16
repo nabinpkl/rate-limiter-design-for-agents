@@ -28,7 +28,7 @@ down:
 site:
     cd site && pnpm dev
 
-# Layout sweep of the site (taste:frontend-layout-sweep). Needs `pnpm start -p 3100` in site/
+# Layout sweep of the site (taste:frontend-layout-sweep). Needs `pnpm start -p 3200` in site/
 # and Chrome with --remote-debugging-port=9222.
 sweep sweep_script:
     cd site && node {{sweep_script}} --scenario ./layout.sweep.mjs --shots

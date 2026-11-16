@@ -17,6 +17,7 @@
   --state-fill: oklch(0.4 0.02 260 / 0.16);
   --state-carried: oklch(0.48 0.13 255 / 0.35);
   --threshold: oklch(0.45 0.012 260);
+  --tank-fill: oklch(0.45 0.012 260 / 0.45);
   --group-office: oklch(0.55 0.11 230);
   --group-abuser: oklch(0.6 0.15 55);
   color-scheme: light;
@@ -39,6 +40,7 @@
     --state-fill: oklch(0.82 0.02 85 / 0.14);
     --state-carried: oklch(0.74 0.12 250 / 0.4);
     --threshold: oklch(0.74 0.01 85);
+    --tank-fill: oklch(0.82 0.02 85 / 0.45);
     --group-office: oklch(0.72 0.11 230);
     --group-abuser: oklch(0.76 0.14 60);
     color-scheme: dark;
@@ -61,6 +63,7 @@
   --state-fill: oklch(0.82 0.02 85 / 0.14);
   --state-carried: oklch(0.74 0.12 250 / 0.4);
   --threshold: oklch(0.74 0.01 85);
+  --tank-fill: oklch(0.82 0.02 85 / 0.45);
   --group-office: oklch(0.72 0.11 230);
   --group-abuser: oklch(0.76 0.14 60);
   color-scheme: dark;
@@ -83,6 +86,15 @@
 body {
   background: var(--paper);
   color: var(--ink);
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--paper);
+}
+
+html {
+  scrollbar-color: var(--rule) var(--paper);
 }
 
 /* Rendered Markdown from the skill folder. */

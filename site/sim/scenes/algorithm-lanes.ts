@@ -13,7 +13,8 @@ import {
 import { ONE_CLIENT_DURATION_MS, WINDOW_MS } from "./one-client-traffic.ts";
 import type { SceneRequest } from "./scene.ts";
 
-export type AlgorithmId = "fixed-window" | "sliding-window-log" | "sliding-window-counter" | "token-bucket" | "nginx-leaky-bucket";
+export type { AlgorithmId } from "../limiters.ts";
+import type { AlgorithmId } from "../limiters.ts";
 
 // The most each algorithm can admit inside any span shorter than one second,
 // configured as below with limit L per second.

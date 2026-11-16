@@ -1,11 +1,24 @@
 // Layout sweep scenario for the site (taste:frontend-layout-sweep).
-// Run against a production server: `pnpm build && pnpm start -p 3100`.
-const BASE = process.env.SWEEP_BASE ?? "http://localhost:3100";
+// Run against a production server: `pnpm build && pnpm start -p 3200`.
+const BASE = process.env.SWEEP_BASE ?? "http://localhost:3200";
 
 export default async function siteLayoutScenario({ page, sweep }) {
   const ready = `document.querySelector('main') && document.fonts.status === 'loaded'`;
 
-  await sweep("home, token bucket scene", { setup: async () => { await page.goto(`${BASE}/`); await page.waitFor(ready); } });
+  // The home simulator plays on arrival; each state pauses it so the probe measures a still frame.
+  await sweep("home simulator, paused mid-run", {
+    setup: async () => { await page.goto(`${BASE}/`); await page.waitFor(ready); await page.sleep(2500); await page.click("text=Pause"); },
+  });
+  await sweep("home simulator, office selected, fixed window, scraper at 80", {
+    setup: async () => {
+      await page.goto(`${BASE}/`);
+      await page.waitFor(ready);
+      await page.click("text=Fixed window");
+      await page.sleep(3000);
+      await page.click("text=Pause");
+      await page.click("text=Office");
+    },
+  });
   await sweep("step ip-limit-at-the-edge, both scenes", { setup: async () => { await page.goto(`${BASE}/steps/ip-limit-at-the-edge`); await page.waitFor(ready); } });
   await sweep("step page, dark theme", {
     widths: [320, 414, 768, 1024, 1440],
@@ -22,7 +35,7 @@ export default async function siteLayoutScenario({ page, sweep }) {
     },
   });
   await sweep("scene shared-ip", { setup: async () => { await page.goto(`${BASE}/scenes/shared-ip`); await page.waitFor(ready); } });
-  await sweep("scene token-bucket, step not built", { setup: async () => { await page.goto(`${BASE}/scenes/token-bucket`); await page.waitFor(ready); } });
+  await sweep("scene token-bucket (no longer on the home page)", { setup: async () => { await page.goto(`${BASE}/scenes/token-bucket`); await page.waitFor(ready); } });
   await sweep("catalog algorithms, comparison scene", { setup: async () => { await page.goto(`${BASE}/catalog/algorithms`); await page.waitFor(ready); } });
   await sweep("scene algorithm-comparison, zoomed, steady", {
     setup: async () => {

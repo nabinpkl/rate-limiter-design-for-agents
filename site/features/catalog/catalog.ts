@@ -95,3 +95,23 @@ export function readCatalogPage(name: string): string | null {
   if (!listCatalogPages().includes(name)) return null;
   return readFileSync(path.join(SKILL_DIR, `${name}.md`), "utf-8").replace(FRONTMATTER, "");
 }
+
+export interface PathStep {
+  slug: string;
+  built: boolean;
+  situation: string;
+}
+
+// The path in order, read from the coverage map's "The path" table, so the site
+// shows the same steps and statuses the skill does.
+export function listPath(): PathStep[] {
+  const map = readFileSync(path.join(SKILL_DIR, "coverage-map.md"), "utf-8");
+  const section = map.slice(map.indexOf("## 1. The path"), map.indexOf("\n## 2."));
+  return section
+    .split("\n")
+    .filter((line) => /^\| \[?`[a-z0-9-]+`/.test(line))
+    .map((line) => {
+      const cells = line.split("|").map((cell) => cell.trim());
+      return { slug: /`([a-z0-9-]+)`/.exec(cells[1])![1], built: cells[2] === "Built", situation: cells[3] };
+    });
+}
