@@ -16,13 +16,13 @@ function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-export function ScenePlayer({ slug, showSceneLink = true }: { slug: string; showSceneLink?: boolean }) {
+export function ScenePlayer({ slug, showSceneLink = true, showTitle = true }: { slug: string; showSceneLink?: boolean; showTitle?: boolean }) {
   const scene = findScene(slug);
   if (!scene) throw new Error(`Unknown scene "${slug}" in a step file`);
-  return <ScenePlayerFor scene={scene} showSceneLink={showSceneLink} />;
+  return <ScenePlayerFor scene={scene} showSceneLink={showSceneLink} showTitle={showTitle} />;
 }
 
-function ScenePlayerFor({ scene, showSceneLink }: { scene: SceneDefinition; showSceneLink: boolean }) {
+function ScenePlayerFor({ scene, showSceneLink, showTitle }: { scene: SceneDefinition; showSceneLink: boolean; showTitle: boolean }) {
   const [values, setValues] = useState<SceneParamValues>(() => defaultValues(scene));
   const run = useMemo(() => scene.run(values), [scene, values]);
   const [playheadMs, setPlayheadMs] = useState(run.durationMs);
@@ -78,27 +78,16 @@ function ScenePlayerFor({ scene, showSceneLink }: { scene: SceneDefinition; show
 
   return (
     <section aria-label={`${scene.title} simulation`} className="not-prose flex flex-col gap-4 rounded-md border border-rule bg-surface p-4">
+      {(showTitle || showSceneLink) && (
       <header className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="m-0 text-base font-semibold text-ink">{scene.title}</h3>
+        {showTitle && <h3 className="m-0 text-base font-semibold text-ink">{scene.title}</h3>}
         {showSceneLink && (
           <Link href={`/scenes/${scene.slug}`} className="text-sm text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent">
             Open on its own page
           </Link>
         )}
       </header>
-
-      <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-        {scene.params.map((param) =>
-          param.kind === "choice" ? (
-            <div key={param.id} className="flex flex-col gap-1">
-              <span className="text-sm text-ink-secondary">{param.label}</span>
-              <SegmentedControl label={param.label} value={String(values[param.id])} options={param.options} onChange={(v) => setValue(param.id, v)} />
-            </div>
-          ) : (
-            <RangeField key={param.id} label={param.label} value={Number(values[param.id])} min={param.min} max={param.max} step={param.step} onChange={(v) => setValue(param.id, v)} />
-          ),
-        )}
-      </div>
+      )}
 
       <div className="flex flex-wrap items-end gap-3">
         {playing ? (
@@ -154,6 +143,19 @@ function ScenePlayerFor({ scene, showSceneLink }: { scene: SceneDefinition; show
         {run.lanes.map((lane) => (
           <LaneChart key={lane.id} lane={lane} run={run} playheadMs={shownPlayhead} view={view} />
         ))}
+      </div>
+
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-3 border-t border-rule pt-4" role="group" aria-label="Settings">
+        {scene.params.map((param) =>
+          param.kind === "choice" ? (
+            <div key={param.id} className="flex flex-col gap-1">
+              <span className="text-sm text-ink-secondary">{param.label}</span>
+              <SegmentedControl label={param.label} value={String(values[param.id])} options={param.options} onChange={(v) => setValue(param.id, v)} />
+            </div>
+          ) : (
+            <RangeField key={param.id} label={param.label} value={Number(values[param.id])} min={param.min} max={param.max} step={param.step} onChange={(v) => setValue(param.id, v)} />
+          ),
+        )}
       </div>
     </section>
   );

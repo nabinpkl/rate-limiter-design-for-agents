@@ -14,6 +14,8 @@ export const windowEdgeScene: SceneDefinition = {
   slug: "window-edge",
   title: "Window edge",
   home: { kind: "step", slug: "ip-limit-at-the-edge" },
+  takeaway:
+    "A fixed window lets twice its limit through around every window boundary; a sliding window counter and a token bucket spread the same burst out.",
   params: [
     trafficParam,
     { kind: "number", id: "limit", label: "Limit per second", min: 2, max: 40, step: 1, defaultValue: 10 },

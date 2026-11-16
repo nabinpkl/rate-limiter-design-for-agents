@@ -30,30 +30,35 @@ async function SceneContent({ params }: { params: PageProps<"/scenes/[slug]">["p
   if (!scene) notFound();
   const home = scene.home;
   const stepBuilt = home.kind === "step" && listSteps().some((step) => step.slug === home.slug);
+  const linkClass = "font-mono text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent";
   return (
-    <div className="flex max-w-4xl flex-col gap-4">
-      <p className="text-sm text-ink-secondary">
+    <div className="flex flex-col gap-6">
+      <header className="flex max-w-3xl flex-col gap-2">
+        <h1 className="m-0 text-3xl font-semibold text-balance text-ink sm:text-4xl">{scene.title}</h1>
+        <p className="m-0 text-base text-ink-secondary">{scene.takeaway}</p>
+      </header>
+      <ScenePlayer slug={scene.slug} showSceneLink={false} showTitle={false} />
+      <p className="m-0 text-sm text-ink-secondary">
         {home.kind === "catalog" ? (
           <>
-            Scene from{" "}
-            <Link href={`/catalog/${home.name}`} className="font-mono text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
+            Explained in{" "}
+            <Link href={`/catalog/${home.name}`} className={linkClass}>
               {home.name}
+            </Link>
+          </>
+        ) : stepBuilt ? (
+          <>
+            From the step{" "}
+            <Link href={`/steps/${home.slug}`} className={linkClass}>
+              {home.slug}
             </Link>
           </>
         ) : (
           <>
-            Scene from the step{" "}
-            {stepBuilt ? (
-              <Link href={`/steps/${home.slug}`} className="font-mono text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">
-                {home.slug}
-              </Link>
-            ) : (
-              <span className="font-mono text-ink">{home.slug} (not built yet)</span>
-            )}
+            From the step <span className="font-mono text-ink">{home.slug}</span>, not built yet
           </>
         )}
       </p>
-      <ScenePlayer slug={scene.slug} showSceneLink={false} />
     </div>
   );
 }

@@ -11,6 +11,8 @@ export const tokenBucketScene: SceneDefinition = {
   slug: "token-bucket",
   title: "Token bucket",
   home: { kind: "step", slug: "identity-limit-one-server" },
+  takeaway:
+    "A full bucket lets a burst through at once; after that, requests pass only as fast as the bucket refills.",
   params: [
     { kind: "number", id: "capacity", label: "Burst capacity", min: 1, max: 40, step: 1, defaultValue: 10 },
     { kind: "number", id: "rate", label: "Refill per second", min: 1, max: 40, step: 1, defaultValue: 5 },

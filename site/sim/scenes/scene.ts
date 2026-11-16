@@ -82,6 +82,8 @@ export interface SceneDefinition {
   title: string;
   // The page the scene belongs to: a path step, or a catalog page such as "algorithms".
   home: { kind: "step"; slug: string } | { kind: "catalog"; name: string };
+  // What the scene shows, in one sentence, for the top of its own page.
+  takeaway: string;
   params: SceneParam[];
   run(values: SceneParamValues): SceneRun;
 }

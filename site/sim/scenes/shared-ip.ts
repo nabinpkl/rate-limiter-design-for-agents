@@ -37,6 +37,8 @@ export const sharedIpScene: SceneDefinition = {
   slug: "shared-ip",
   title: "Shared IP",
   home: { kind: "step", slug: "ip-limit-at-the-edge" },
+  takeaway:
+    "Behind one shared address, an abuser uses up the office's per-IP limit, unless verified users are counted under their own identity.",
   params: [
     { kind: "number", id: "officeUsers", label: "Office users", min: 1, max: 80, step: 1, defaultValue: 40 },
     { kind: "number", id: "abuserRate", label: "Abuser requests per second", min: 0, max: 80, step: 1, defaultValue: 30 },

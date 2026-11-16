@@ -115,3 +115,65 @@ export function listPath(): PathStep[] {
       return { slug: /`([a-z0-9-]+)`/.exec(cells[1])![1], built: cells[2] === "Built", situation: cells[3] };
     });
 }
+
+// The rows of the first table under a heading, as raw Markdown cells, header row excluded.
+function tableUnder(markdown: string, heading: string): string[][] {
+  const start = markdown.indexOf(`\n${heading}\n`);
+  if (start < 0) return [];
+  const rest = markdown.slice(start + heading.length + 2);
+  const end = rest.search(/\n#{1,3} /);
+  const lines = (end < 0 ? rest : rest.slice(0, end)).split("\n").filter((line) => line.startsWith("|"));
+  return lines.slice(2).map((line) =>
+    line
+      .slice(1, line.endsWith("|") ? -1 : undefined)
+      .split(/(?<!\\)\|/)
+      .map((cell) => cell.trim()),
+  );
+}
+
+const unticked = (cell: string) => cell.replace(/^`|`$/g, "");
+
+export function renderInline(markdown: string): string {
+  return marked.parseInline(markdown) as string;
+}
+
+export interface FailureClass {
+  slug: string;
+  whenMissed: string;
+  repairsItself: string;
+}
+
+// The failure classes from most to least severe, as failure-classes.md lists them.
+export function listFailureClasses(): FailureClass[] {
+  const file = readFileSync(path.join(SKILL_DIR, "failure-classes.md"), "utf-8");
+  return tableUnder(file, "## Classes").map(([slug, whenMissed, repairsItself]) => ({ slug: unticked(slug), whenMissed, repairsItself }));
+}
+
+export interface MustHave {
+  slug: string;
+  failureClass: string;
+  metWhen: string;
+  howAuditChecks: string;
+}
+
+export interface StepParts {
+  title: string;
+  situation: string;
+  scenes: string[];
+  mustHaves: MustHave[];
+}
+
+// The parts of a step file the step page shows as visuals before the full text.
+export function stepParts(markdown: string): StepParts {
+  const title = /^#\s+(.+)$/m.exec(markdown)?.[1] ?? "";
+  const situationBlock = markdown.split("\n## Situation\n")[1] ?? "";
+  const situation = situationBlock.trim().split(/\n\s*\n/)[0]?.replace(/\n/g, " ") ?? "";
+  const scenes = [...markdown.matchAll(SCENE_MARKER)].map((m) => m[1]);
+  const mustHaves = tableUnder(markdown, "## Must-haves").map(([slug, failureClass, metWhen, howAuditChecks]) => ({
+    slug: unticked(slug),
+    failureClass: unticked(failureClass),
+    metWhen,
+    howAuditChecks,
+  }));
+  return { title, situation, scenes, mustHaves };
+}

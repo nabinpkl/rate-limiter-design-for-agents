@@ -20,6 +20,13 @@ export default async function siteLayoutScenario({ page, sweep }) {
     },
   });
   await sweep("step ip-limit-at-the-edge, both scenes", { setup: async () => { await page.goto(`${BASE}/steps/ip-limit-at-the-edge`); await page.waitFor(ready); } });
+  await sweep("step page, a must-have opened", {
+    setup: async () => {
+      await page.goto(`${BASE}/steps/ip-limit-at-the-edge`);
+      await page.waitFor(ready);
+      await page.click("text=client-ip-from-trusted-hop");
+    },
+  });
   await sweep("step page, dark theme", {
     widths: [320, 414, 768, 1024, 1440],
     setup: async () => { await page.goto(`${BASE}/steps/ip-limit-at-the-edge`); await page.waitFor(ready); await page.click("text=Dark"); },

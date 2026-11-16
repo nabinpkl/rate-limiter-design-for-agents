@@ -9,6 +9,8 @@ export const algorithmComparisonScene: SceneDefinition = {
   slug: "algorithm-comparison",
   title: "Five algorithms, one client",
   home: { kind: "catalog", name: "algorithms" },
+  takeaway:
+    "One client's traffic through five limiters set to the same limit: what each remembers decides how its bursts get through.",
   params: [
     trafficParam,
     { kind: "number", id: "limit", label: "Limit per second", min: 2, max: 40, step: 1, defaultValue: 10 },
